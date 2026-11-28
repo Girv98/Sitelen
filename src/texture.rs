@@ -88,12 +88,7 @@ impl Texture {
     /// * `queue`: The wgpu queue for which the texture will be generated.
     /// * `image`: The source [image::DynamicImage] of the new texture.
     /// * `label`: The label of the new texture.
-    pub fn from_image(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        image: &image::DynamicImage,
-        label: Option<&str>,
-    ) -> Self {
+    pub fn from_image(device: &wgpu::Device, queue: &wgpu::Queue, image: &image::DynamicImage, label: Option<&str>) -> Self {
         let rgba = image.to_rgba8();
         let dimensions = image.dimensions();
 
@@ -136,7 +131,7 @@ impl Texture {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Nearest,
-            mipmap_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
 

@@ -1,7 +1,7 @@
 use std::{borrow::Cow, sync::Arc};
 
 use glam::Vec3;
-use wgpu::{util::DeviceExt, Adapter, BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, Device, DeviceDescriptor, Features, FragmentState, Instance, Limits, LoadOp, MemoryHints, Operations, PipelineLayout, PipelineLayoutDescriptor, PowerPreference, Queue, RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, RequestAdapterOptions, ShaderModuleDescriptor, ShaderSource, StoreOp, Surface, SurfaceConfiguration, TextureFormat, TextureView, TextureViewDescriptor, Trace, VertexState};
+use wgpu::{Adapter, BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, Device, DeviceDescriptor, ExperimentalFeatures, Features, FragmentState, Instance, Limits, LoadOp, MemoryHints, Operations, PipelineLayout, PipelineLayoutDescriptor, PowerPreference, Queue, RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, RequestAdapterOptions, ShaderModuleDescriptor, ShaderSource, StoreOp, Surface, SurfaceConfiguration, TextureFormat, TextureView, TextureViewDescriptor, Trace, VertexState, util::DeviceExt};
 use winit::{dpi::{PhysicalPosition, PhysicalSize}, event::DeviceEvent, event_loop::EventLoopProxy, window::Window};
 
 use crate::{camera::{controller::CameraController, CameraUniform, OrbitCamera}, light::LightUniform, texture::Texture, vertex::Vertex};
@@ -107,7 +107,7 @@ fn create_light(device: &Device) -> (BindGroup, BindGroupLayout, Buffer, LightUn
 
 fn create_texture(device: &Device, queue: &Queue, surface_config: &SurfaceConfiguration) -> (TextureView, BindGroup, BindGroupLayout, Texture) {
     // let diffuse_bytes = include_bytes!("assets/test.png");
-    let diffuse_texture = Texture::from_bytes(&device, &queue, &[], "grid.png").unwrap();
+    let diffuse_texture = Texture::from_bytes(device, queue, &[], "grid.png").unwrap();
 
     let texture_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -148,8 +148,8 @@ fn create_texture(device: &Device, queue: &Queue, surface_config: &SurfaceConfig
     });
 
     let depth_texture_view = Texture::create_depth_texture(
-        &device,
-        &surface_config,
+        device,
+        surface_config,
         MSAA_SAMPLE_COUNT,
         "depth_texture",
     );
@@ -185,6 +185,7 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
             power_preference: PowerPreference::default(), // Power preference for the device
             force_fallback_adapter: false, // Indicates that only a fallback ("software") adapter can be used
             compatible_surface: Some(&surface), // Guarantee that the adapter can render to this surface
+            apply_limit_buckets: false, 
         })
         .await
         .expect("Could not get an adapter (GPU).");
@@ -197,7 +198,8 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
                 required_limits: Limits::downlevel_webgl2_defaults()
                     .using_resolution(adapter.limits()),
                 memory_hints: MemoryHints::Performance,
-                trace: Trace::Off
+                trace: Trace::Off,
+                experimental_features: ExperimentalFeatures::disabled(),
             }
         )
         .await
@@ -226,11 +228,11 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
     let render_pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
         label: Some("Render Pipeline Layout"),
         bind_group_layouts: &[
-            &texture_bind_group_layout,
-            &camera_bind_group_layout,
-            &light_bind_group_layout,
+            Some(&texture_bind_group_layout),
+            Some(&camera_bind_group_layout),
+            Some(&light_bind_group_layout),
         ],
-        push_constant_ranges: &[],
+        immediate_size: 0,
     });
 
     let multisampled_framebuffer = Texture::create_multisampled_framebuffer(
@@ -282,7 +284,7 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
 fn create_pipeline(device: &Device, layout: PipelineLayout, swap_chain_format: TextureFormat) -> RenderPipeline {
     let shader = device.create_shader_module(ShaderModuleDescriptor {
         label: Some("Shader"),
-        source: ShaderSource::Wgsl(Cow::Borrowed(include_str!("assets/shader.wgsl"))),
+        source: ShaderSource::Wgsl(Cow::Borrowed(include_str!("shaders/shader.wgsl"))),
     });
 
     device.create_render_pipeline(&RenderPipelineDescriptor {
@@ -291,7 +293,7 @@ fn create_pipeline(device: &Device, layout: PipelineLayout, swap_chain_format: T
         vertex: VertexState {
             module: &shader,
             entry_point: Some("vs_main"),
-            buffers: &[Vertex::desc()],
+            buffers: &[Some(Vertex::desc())],
             compilation_options: Default::default(),
         },
         fragment: Some(FragmentState {
@@ -314,8 +316,8 @@ fn create_pipeline(device: &Device, layout: PipelineLayout, swap_chain_format: T
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Depth32Float,
-            depth_write_enabled: true,
-            depth_compare: wgpu::CompareFunction::Less,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
@@ -323,7 +325,7 @@ fn create_pipeline(device: &Device, layout: PipelineLayout, swap_chain_format: T
             count: MSAA_SAMPLE_COUNT,
             ..Default::default()
         },
-        multiview: None,
+        multiview_mask: None,
         cache: None,
     })
 }
@@ -353,7 +355,7 @@ pub struct Graphics {
     camera: OrbitCamera,
     camera_buffer: Buffer,
     camera_bind_group: BindGroup,
-    pub camera_controller: CameraController,
+    camera_controller: CameraController,
     camera_uniform: CameraUniform,
     // Lighting Stuff
     light_uniform: LightUniform,
@@ -415,7 +417,15 @@ impl Graphics {
 
     /// Renders the scene based on the [State].
     pub fn draw(&mut self) {
-        let frame = self.surface.get_current_texture().expect("Failed to acquire next swap chain texture.");
+        let frame = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame) => frame,
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return, // Skip frame
+            wgpu::CurrentSurfaceTexture::Outdated => todo!(),
+            wgpu::CurrentSurfaceTexture::Suboptimal(_) => todo!(),
+            wgpu::CurrentSurfaceTexture::Lost => todo!(),
+            wgpu::CurrentSurfaceTexture::Validation => todo!(),
+        };
+
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
 
         let mut encoder = self
@@ -438,6 +448,7 @@ impl Graphics {
                         load: LoadOp::Clear(Color { r: 0.1, g: 0.2, b: 0.3, a: 1.0 }),
                         store: StoreOp::Store,
                     },
+                    depth_slice: None, // TODO
                 })],
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                     view: &self.depth_texture_view,
@@ -449,6 +460,7 @@ impl Graphics {
                 }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             r_pass.set_pipeline(&self.render_pipeline);
             r_pass.set_bind_group(0, &self.diffuse_bind_group, &[]);
@@ -462,7 +474,7 @@ impl Graphics {
         } // `r_pass` dropped here
 
         self.queue.submit(Some(encoder.finish()));
-        frame.present();
+        self.queue.present(frame);
     }
 
     pub fn process_camera_event(&mut self,  event: &DeviceEvent) {

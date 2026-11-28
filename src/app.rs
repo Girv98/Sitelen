@@ -2,10 +2,15 @@ use std::sync::Arc;
 
 use crate::graphics::{create_graphics, Graphics};
 
-use winit::{application::ApplicationHandler, dpi::{PhysicalPosition, PhysicalSize}, event::{DeviceEvent, WindowEvent}, event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy}, window::{Window, WindowId}};
+use winit::{
+    application::ApplicationHandler, 
+    dpi::{PhysicalPosition, PhysicalSize}, 
+    event::{DeviceEvent, WindowEvent}, 
+    event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy}, 
+    window::{Window, WindowId}};
 
 enum State {
-    Ready(Graphics),
+    Ready(Box<Graphics>),
     Init(Option<EventLoopProxy<Graphics>>),
 }
 
@@ -55,31 +60,39 @@ impl App {
 
 impl ApplicationHandler<Graphics> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if let State::Init(proxy) = &mut self.state {
-            if let Some(proxy) = proxy.take() {
-                let win_attr = Window::default_attributes().with_title("Sitelen");
+        if let State::Init(proxy) = &mut self.state && let Some(proxy) = proxy.take() {
+            let win_attr = Window::default_attributes().with_title("Sitelen");
 
-                let window = Arc::new(
-                    event_loop
-                        .create_window(win_attr)
-                        .expect("create window err."),
-                );
+            let window = Arc::new(
+                event_loop
+                    .create_window(win_attr)
+                    .expect("create window err."),
+            );
 
-                pollster::block_on(create_graphics(window, proxy));
-            }
+            pollster::block_on(create_graphics(window, proxy));
         }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _window_id: WindowId, event: WindowEvent) {
         match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+
             WindowEvent::Resized(size) => self.resized(size),
             WindowEvent::RedrawRequested => {
                 self.update();
                 self.draw();
             },
-            WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::CursorMoved { device_id: _, position } => {
                 self.update_cursor_position(position);
+            }
+            WindowEvent::KeyboardInput { event:
+                    winit::event::KeyEvent {
+                        state: winit::event::ElementState::Pressed,
+                        physical_key: winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
+                        ..
+                    },
+                .. } => {
+                event_loop.exit()
             }
             _ => {}
         }
@@ -95,8 +108,6 @@ impl ApplicationHandler<Graphics> for App {
     }
 
     fn user_event(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop, event: Graphics) {
-        self.state = State::Ready(event);
+        self.state = State::Ready(Box::new(event));
     }
-    
-
 }

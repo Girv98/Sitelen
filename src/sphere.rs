@@ -64,21 +64,21 @@ pub fn get_sphere_vertices(
             let d = grid[iy + 1][ix + 1];
 
             if iy != 0 {
-                indices.push(a);
-                indices.push(b);
                 indices.push(d);
+                indices.push(b);
+                indices.push(a);
             }
             // pole
             if iy != v_segments - 1 {
-                indices.push(b);
-                indices.push(c);
                 indices.push(d);
+                indices.push(c);
+                indices.push(b);
             }
         }
     }
 
     println!("Verts: {}", vertices.len());
     println!("Indcs: {}", indices.len());
-    indices.reverse();
+    // indices.reverse();
     (vertices, indices)
 }
