@@ -190,11 +190,16 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
         .await
         .expect("Could not get an adapter (GPU).");
 
+    let supported_features = adapter.features();
+    let wanted_features = Features::POLYGON_MODE_LINE;
+
     let (device, queue) = adapter
         .request_device(
             &DeviceDescriptor {
                 label: None,
-                required_features: Features::empty(), // Specifies the required features by the device request. Fails if the adapter can't provide them.
+                // Specifies the required features by the device request. Fails if the adapter can't provide them.
+                // required_features: Features::empty(),
+                required_features: supported_features & wanted_features,
                 required_limits: Limits::downlevel_webgl2_defaults()
                     .using_resolution(adapter.limits()),
                 memory_hints: MemoryHints::Performance,
@@ -420,9 +425,12 @@ impl Graphics {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return, // Skip frame
-            wgpu::CurrentSurfaceTexture::Outdated => todo!(),
-            wgpu::CurrentSurfaceTexture::Suboptimal(_) => todo!(),
-            wgpu::CurrentSurfaceTexture::Lost => todo!(),
+            wgpu::CurrentSurfaceTexture::Suboptimal(_) |
+            wgpu::CurrentSurfaceTexture::Outdated |
+            wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface.configure(&self.device, &self.surface_config);
+                return;
+            }
             wgpu::CurrentSurfaceTexture::Validation => todo!(),
         };
 
