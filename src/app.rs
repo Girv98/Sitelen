@@ -5,7 +5,7 @@ use crate::graphics::{create_graphics, Graphics};
 use winit::{
     application::ApplicationHandler, 
     dpi::{PhysicalPosition, PhysicalSize}, 
-    event::{DeviceEvent, WindowEvent}, 
+    event::WindowEvent, 
     event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy}, 
     window::{Window, WindowId}};
 
@@ -43,7 +43,7 @@ impl App {
         }
     }
 
-    fn process_camera_event(&mut self, event: &DeviceEvent) {
+    fn process_camera_event(&mut self, event: &WindowEvent) {
         if let State::Ready(gfx) = &mut self.state {
             gfx.process_camera_event(event);
         }
@@ -96,16 +96,18 @@ impl ApplicationHandler<Graphics> for App {
             }
             _ => {}
         }
+
+        self.process_camera_event(&event)
     }
 
-    fn device_event(
-            &mut self,
-            _event_loop: &ActiveEventLoop,
-            _device_id: winit::event::DeviceId,
-            event: winit::event::DeviceEvent,
-        ) {
-        self.process_camera_event(&event);
-    }
+    // fn device_event(
+    //         &mut self,
+    //         _event_loop: &ActiveEventLoop,
+    //         _device_id: winit::event::DeviceId,
+    //         event: winit::event::DeviceEvent,
+    //     ) {
+    //     self.process_camera_event(&event);
+    // }
 
     fn user_event(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop, event: Graphics) {
         self.state = State::Ready(Box::new(event));

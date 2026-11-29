@@ -2,7 +2,7 @@ use std::{borrow::Cow, sync::Arc};
 
 use glam::Vec3;
 use wgpu::{Adapter, BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, Device, DeviceDescriptor, ExperimentalFeatures, Features, FragmentState, Instance, Limits, LoadOp, MemoryHints, Operations, PipelineLayout, PipelineLayoutDescriptor, PowerPreference, Queue, RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, RequestAdapterOptions, ShaderModuleDescriptor, ShaderSource, StoreOp, Surface, SurfaceConfiguration, TextureFormat, TextureView, TextureViewDescriptor, Trace, VertexState, util::DeviceExt};
-use winit::{dpi::{PhysicalPosition, PhysicalSize}, event::DeviceEvent, event_loop::EventLoopProxy, window::Window};
+use winit::{dpi::{PhysicalPosition, PhysicalSize}, event::WindowEvent, event_loop::EventLoopProxy, window::Window};
 
 use crate::{camera::{controller::CameraController, CameraUniform, OrbitCamera}, light::LightUniform, texture::Texture, vertex::Vertex};
 
@@ -477,7 +477,7 @@ impl Graphics {
         self.queue.present(frame);
     }
 
-    pub fn process_camera_event(&mut self,  event: &DeviceEvent) {
+    pub fn process_camera_event(&mut self,  event: &WindowEvent) {
         self.camera_controller.process_events(event, &self.window, &mut self.camera);
     }
 }
