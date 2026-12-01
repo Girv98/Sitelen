@@ -25,7 +25,7 @@ fn create_camera(size: PhysicalSize<u32>) -> (OrbitCamera, CameraController, Cam
     let mut camera = OrbitCamera::new(
         15.0,
         0.0,
-        0.0,
+        -std::f32::consts::FRAC_PI_2,
         Vec3::new(0.0, 0.0, 0.0),
         size.width as f32 / size.height as f32,
     );
