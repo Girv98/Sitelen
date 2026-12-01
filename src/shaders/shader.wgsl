@@ -14,12 +14,6 @@ struct Light {
 var<uniform> light: Light;
 
 
-struct Mouse {
-    position: vec2<f32>
-}
-@group(3) @binding(0)
-var<uniform> mouse: Mouse;
-
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) tex_coords: vec2<f32>,

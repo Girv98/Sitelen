@@ -1,5 +1,6 @@
 use glam::{Mat4, Vec3};
 
+use crate::geo::Ray;
 use super::Camera;
 
 /// An [OrbitCamera] only permits rotation of the eye on a spherical shell around a target.
@@ -37,6 +38,13 @@ impl Camera for OrbitCamera {
     }
 }
 
+// Constants
+const FOVY: f32 = std::f32::consts::PI / 2.0;
+const ZNEAR: f32 = 0.0001;
+const ZFAR: f32 = 1000.0;
+const MIN_DIST: f32 = f32::EPSILON;
+const MAX_DIST: f32 = 20.0;
+
 impl OrbitCamera {
     /// Creates a new [OrbitCamera].
     ///
@@ -52,14 +60,14 @@ impl OrbitCamera {
             distance,
             pitch,
             yaw,
-            eye: Vec3::ZERO, // Will be auto-calculted in `update()` nevertheless.
+            eye: Vec3::ZERO, // Will be auto-calculted in `update()`
             target,
             up: Vec3::Y,
             bounds: OrbitCameraBounds::default(),
             aspect,
-            fovy: std::f32::consts::PI / 2.0,
-            znear: 0.0001,
-            zfar: 1000.0,
+            fovy: FOVY,
+            znear: ZNEAR,
+            zfar: ZFAR,
         };
         camera.update();
         camera
@@ -72,14 +80,16 @@ impl OrbitCamera {
     /// * `distance`: The euclidean distance between the cameras' eye and the target.
     pub fn set_distance(&mut self, distance: f32) {
         self.distance = distance.clamp(
-            self.bounds.min_distance.unwrap_or(f32::EPSILON),
-            self.bounds.max_distance.unwrap_or(20.0),
+            self.bounds.min_distance.unwrap_or(MIN_DIST),
+            self.bounds.max_distance.unwrap_or(MAX_DIST),
         );
         self.update();
     }
 
     pub fn get_percent_zoom_out(&self) -> f32 {
-        (self.distance - self.bounds.min_distance.unwrap()) / (self.bounds.max_distance.unwrap_or(15.0) - self.bounds.min_distance.unwrap())
+        let min_dist = self.bounds.min_distance.unwrap_or(MIN_DIST);
+        let max_dist = self.bounds.max_distance.unwrap_or(MAX_DIST);
+        (self.distance - min_dist) / (max_dist - min_dist)
     }
 
     /// Incrementally changes the distance of the [OrbitCamera] from the target.
@@ -90,7 +100,7 @@ impl OrbitCamera {
     pub fn add_distance(&mut self, delta: f32) {
         let perc_zoom = self.get_percent_zoom_out();
         self.set_distance(self.distance + delta * perc_zoom.max(0.08));
-        println!("{} % ", (2.0 - self.get_percent_zoom_out()));
+        log::trace!("{} % ", (2.0 - self.get_percent_zoom_out()));
 
     }
 
@@ -128,7 +138,7 @@ impl OrbitCamera {
     ///
     /// Arguments:
     ///
-    /// `delta`: The amount by which the yaw will be changed.
+    /// * `delta`: The amount by which the yaw will be changed.
     pub fn add_yaw(&mut self, delta: f32) {
         let perc_pitch = 1.0 + (self.pitch.abs() / self.bounds.max_pitch);
         let perc_zoom = self.get_percent_zoom_out();
@@ -147,11 +157,36 @@ impl OrbitCamera {
             self.distance,
         );
     }
+
+    /// Creates a world-space ray from a given pixel. 
+    ///
+    /// Arguments:
+    ///
+    /// * `px`/`py`: physical pixel coords (top-left = 0,0)
+    /// * `sw`/`sh`: the surface width and height.
+    pub fn ray_from_pixel(&self, px: f32, py: f32, sw: f32, sh: f32) -> Ray {
+        // Normalised Device Coords
+        let ndc_x = (px / sw) * 2.0 - 1.0;
+        let ndc_y = 1.0 - (py / sh) * 2.0;
+
+        let cam_forward = (self.target - self.eye).normalize();
+        let cam_right = cam_forward.cross(self.up).normalize();
+        let cam_up = cam_right.cross(cam_forward);
+
+        let tan_half_fov = (self.fovy * 0.5).tan();
+        let dir = (
+            cam_forward
+            + cam_right * (ndc_x * tan_half_fov * self.aspect)
+            + cam_up * (ndc_y * tan_half_fov)
+        ).normalize();
+
+        Ray { origin: self.eye, dir }
+    }
 }
 
 /// The boundaries for how an [OrbitCamera] can be rotated.
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 #[derive(Debug, Clone, Copy)]
+#[allow(unused)]
 pub struct OrbitCameraBounds {
     /// The minimum distance between the eye and the target.
     /// This should not be negative. In order to ensure this the minimum distance
@@ -162,18 +197,16 @@ pub struct OrbitCameraBounds {
     /// than the specified amount.
     pub max_distance: Option<f32>,
 
-    /// The `min_pitch` can only be between `]-PI / 2, 0]` due to mathematical reasons.
+    /// The `min_pitch` can only be between `(-PI / 2, 0]`
     pub min_pitch: f32,
 
-    /// The `min_pitch` can only be between `]0, PI / 2]` due to mathematical reasons.
+    /// The `min_pitch` can only be between `(0, PI / 2]`
     pub max_pitch: f32,
 
-    /// If set the yaw angle will be constrained. The constrain should be in the
-    /// interval `[-PI, 0]`.
+    /// If set the yaw angle will be constrained. The constrain should be between `[-PI, 0]`.
     pub min_yaw: Option<f32>,
 
-    /// If set the yaw angle will be constrained. The constrain should be in the
-    /// interval `[0, PI]`.
+    /// If set the yaw angle will be constrained. The constrain should be between `[0, PI]`.
     pub max_yaw: Option<f32>,
 }
 
@@ -190,7 +223,7 @@ impl Default for OrbitCameraBounds {
     }
 }
 
-/// Calulcates the eye position in cartesian coordinates from spherical coordinates.
+/// Calculates the eye position in cartesian coordinates from spherical coordinates.
 ///
 /// Arguments:
 ///

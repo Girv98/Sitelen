@@ -1,19 +1,16 @@
 use winit::{
     dpi::PhysicalPosition,
-    event::{ElementState, MouseScrollDelta, WindowEvent},
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent}, 
     window::Window,
 };
 
 use super::OrbitCamera;
-
 
 #[derive(Debug)]
 pub struct CameraController {
     pub rotate_speed: f32,
     pub zoom_delta: f32,
     is_drag: bool,
-    is_left_down: bool,
-    is_right_down: bool,
     last_mouse_pos: Option<PhysicalPosition<f64>>,
 }
 
@@ -23,20 +20,14 @@ impl CameraController {
             rotate_speed,
             zoom_delta,
             is_drag: false,
-            is_left_down: false,
-            is_right_down: false,
             last_mouse_pos: None,
         }
     }
 
     pub fn process_events(&mut self, event: &WindowEvent, window: &Window, camera: &mut OrbitCamera) {
         match event {
-            WindowEvent::MouseInput { state, button, .. } => match button {
-                winit::event::MouseButton::Left => self.is_left_down = *state == ElementState::Pressed,
-                winit::event::MouseButton::Right => self.is_right_down = *state == ElementState::Pressed,
-                winit::event::MouseButton::Middle => self.is_drag = *state == ElementState::Pressed,
-                winit::event::MouseButton::Back | winit::event::MouseButton::Forward |
-                winit::event::MouseButton::Other(_) => {}
+            WindowEvent::MouseInput { state, button: MouseButton::Middle, .. } => {
+                self.is_drag = *state == ElementState::Pressed
             },
             WindowEvent::CursorMoved { position, .. } => {
                 match self.last_mouse_pos {
@@ -50,11 +41,6 @@ impl CameraController {
                             camera.add_yaw(-delta_x as f32 * self.rotate_speed);
                             camera.add_pitch(delta_y as f32 * self.rotate_speed);
                             window.request_redraw();
-                            return;
-                        }
-
-                        if self.is_left_down {
-                            // TODO
                         }
                     },
                     None => self.last_mouse_pos = Some(*position),

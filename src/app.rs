@@ -5,9 +5,11 @@ use crate::graphics::{create_graphics, Graphics};
 use winit::{
     application::ApplicationHandler, 
     dpi::{PhysicalPosition, PhysicalSize}, 
-    event::WindowEvent, 
+    event::{ElementState, KeyEvent, MouseButton, WindowEvent}, 
     event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy}, 
-    window::{Window, WindowId}};
+    keyboard::{KeyCode, PhysicalKey}, 
+    window::{Window, WindowId}
+};
 
 enum State {
     Ready(Box<Graphics>),
@@ -54,6 +56,12 @@ impl App {
             gfx.update_cursor_position(pos);
         }
     }
+
+    fn left_click(&mut self) {
+        if let State::Ready(gfx) = &mut self.state {
+            gfx.left_click();
+        }
+    }
 }
 
 
@@ -85,14 +93,30 @@ impl ApplicationHandler<Graphics> for App {
             WindowEvent::CursorMoved { device_id: _, position } => {
                 self.update_cursor_position(position);
             }
-            WindowEvent::KeyboardInput { event:
-                    winit::event::KeyEvent {
-                        state: winit::event::ElementState::Pressed,
-                        physical_key: winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
-                        ..
-                    },
-                .. } => {
+            WindowEvent::KeyboardInput { 
+                event: KeyEvent {
+                    state: ElementState::Pressed,
+                    physical_key: PhysicalKey::Code(KeyCode::Escape),
+                    ..
+                },
+                .. 
+            } => {
                 event_loop.exit()
+            }
+            WindowEvent::KeyboardInput {
+                event: KeyEvent {
+                    state: ElementState::Pressed,
+                    physical_key: PhysicalKey::Code(KeyCode::Enter),
+                    ..
+                },
+                ..
+            } => {
+                if let State::Ready(gfx) = &mut self.state {
+                    gfx.finish_path();
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                self.left_click();
             }
             _ => {}
         }

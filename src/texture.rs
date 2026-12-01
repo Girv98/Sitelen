@@ -21,7 +21,7 @@ impl Texture {
     pub fn from_bytes(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        bytes: &[u8],
+        // bytes: &[u8],
         label: &str,
     ) -> Result<Self, ImageError> {
         let file = File::open("./src/assets/test.png")?;

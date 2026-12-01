@@ -5,6 +5,7 @@ mod light;
 mod sphere;
 mod texture;
 mod vertex;
+mod geo;
 
 use winit::event_loop::{ControlFlow, EventLoop};
 

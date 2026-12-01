@@ -4,7 +4,13 @@ use glam::Vec3;
 use wgpu::{Adapter, BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, Device, DeviceDescriptor, ExperimentalFeatures, Features, FragmentState, Instance, Limits, LoadOp, MemoryHints, Operations, PipelineLayout, PipelineLayoutDescriptor, PowerPreference, Queue, RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, RequestAdapterOptions, ShaderModuleDescriptor, ShaderSource, StoreOp, Surface, SurfaceConfiguration, TextureFormat, TextureView, TextureViewDescriptor, Trace, VertexState, util::DeviceExt};
 use winit::{dpi::{PhysicalPosition, PhysicalSize}, event::WindowEvent, event_loop::EventLoopProxy, window::Window};
 
-use crate::{camera::{controller::CameraController, CameraUniform, OrbitCamera}, light::LightUniform, texture::Texture, vertex::Vertex};
+use crate::{
+    camera::{CameraUniform, OrbitCamera, controller::CameraController}, 
+    geo::{self, Document, GeoPoint}, 
+    light::LightUniform, 
+    texture::Texture, 
+    vertex::Vertex
+};
 
 /// The number of samples taken when using multisample anti-aliasing.
 /// Valid values are `1` (no MSAA) or `4`.
@@ -107,7 +113,7 @@ fn create_light(device: &Device) -> (BindGroup, BindGroupLayout, Buffer, LightUn
 
 fn create_texture(device: &Device, queue: &Queue, surface_config: &SurfaceConfiguration) -> (TextureView, BindGroup, BindGroupLayout, Texture) {
     // let diffuse_bytes = include_bytes!("assets/test.png");
-    let diffuse_texture = Texture::from_bytes(device, queue, &[], "grid.png").unwrap();
+    let diffuse_texture = Texture::from_bytes(device, queue, /*&[],*/ "grid.png").unwrap();
 
     let texture_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -280,6 +286,8 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
         light_uniform,
         light_buffer,
         light_bind_group,
+
+        document: Document::default(),
     };
 
     let _ = proxy.send_event(gfx);
@@ -366,6 +374,7 @@ pub struct Graphics {
     light_uniform: LightUniform,
     light_buffer: Buffer,
     light_bind_group: BindGroup,
+    document: Document,
 }
 
 impl Graphics {
@@ -390,6 +399,8 @@ impl Graphics {
         self.surface.configure(&self.device, &self.surface_config);
 
         self.camera.aspect = self.surface_config.width as f32 / self.surface_config.height as f32;
+
+        self.window.request_redraw();
     }
 
     /// Updates the state.
@@ -417,10 +428,33 @@ impl Graphics {
 
     pub fn update_cursor_position(&mut self, pos: PhysicalPosition<f64>) {
         self.cursor_pos = pos.cast();
-        println!("{:?}", self.cursor_pos);
     }
 
-    /// Renders the scene based on the [State].
+    /// Returns the globe point under the cursor, if any.
+    pub fn pick_globe(&self) -> Option<GeoPoint> {
+        let ray = self.camera.ray_from_pixel(
+            self.cursor_pos.x,
+            self.cursor_pos.y,
+            self.surface_config.width as f32,
+            self.surface_config.height as f32,
+        );
+        geo::ray_sphere(&ray, geo::GLOBE_RADIUS).map(GeoPoint::from_surface_point)
+    }
+
+    pub fn left_click(&mut self) {
+        if let Some(p) = self.pick_globe() {
+            let (lat, lon) = p.lat_lon_degrees();
+            log::debug!("added point lat {lat:.2}, lon {lon:.2}");
+            self.document.add_point(p);
+            self.window.request_redraw();
+        }
+    }
+
+    pub fn finish_path(&mut self) {
+        self.document.finish_path();
+        log::debug!("finished new path {:?}", self.document.paths)
+    }
+
     pub fn draw(&mut self) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
