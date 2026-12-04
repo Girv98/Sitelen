@@ -8,8 +8,8 @@ pub struct GeoPoint(pub DVec3);
 
 impl GeoPoint {
     /// Build from a point on the rendered sphere surface
-    pub fn from_surface_point(p: Vec3) -> Self {
-        Self(p.as_dvec3().normalize())
+    pub fn from_surface_point(p: DVec3) -> Self {
+        Self(p.normalize())
     }
 
     /// Latitude in radians, range `[-Pi/2, Pi/2]`
@@ -46,15 +46,19 @@ pub struct Ray {
 
 /// Intersect a ray with a sphere centred at the origin.
 /// Returns the nearest hit in front of the ray origin.
-pub fn ray_sphere(ray: &Ray, radius: f32) -> Option<Vec3> {
-    let b = ray.origin.dot(ray.dir);
-    let c = ray.origin.length_squared() - radius * radius; // L^2 - R^2
+pub fn ray_sphere(ray: &Ray, radius: f32) -> Option<DVec3> {
+    let ray_origin = ray.origin.as_dvec3();
+    let ray_dir = ray.dir.as_dvec3();
+    let radius = radius as f64;
+
+    let b = ray_origin.dot(ray_dir);
+    let c = ray_origin.length_squared() - radius * radius; // L^2 - R^2
     let disc = b * b - c;
     if disc < 0.0 { return None } // missed
     let t = -b - disc.sqrt();
     if t < 0.0 { return None } // sphere is behind the ray (or origin is inside it)
     
-    Some(ray.origin + ray.dir * t)
+    Some(ray_origin + ray_dir * t)
 }
 
 #[derive(Debug, Default)]
