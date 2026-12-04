@@ -1,6 +1,6 @@
 use glam::{Mat4, Vec3};
 
-use crate::geo::Ray;
+use crate::geo::{GLOBE_RADIUS, Ray};
 use super::Camera;
 
 /// An [OrbitCamera] only permits rotation of the eye on a spherical shell around a target.
@@ -40,10 +40,10 @@ impl Camera for OrbitCamera {
 
 // Constants
 const FOVY: f32 = std::f32::consts::PI / 2.0;
-const ZNEAR: f32 = 0.0001;
-const ZFAR: f32 = 1000.0;
-const MIN_DIST: f32 = f32::EPSILON;
-const MAX_DIST: f32 = 20.0;
+const ZNEAR: f32 = 0.01;
+const ZFAR: f32 = 100.0;
+pub const MIN_ALTITUDE: f32 = 0.002;
+pub const MAX_ALTITUDE: f32 = 10.0;
 
 impl OrbitCamera {
     /// Creates a new [OrbitCamera].
@@ -73,6 +73,21 @@ impl OrbitCamera {
         camera
     }
 
+    /// Height of the eye above the globe surface.
+    pub fn altitude(&self) -> f32 {
+        self.distance - GLOBE_RADIUS
+    }
+
+    /// zoom_factor < 1 zooms in, > 1 zooms out.
+    pub fn zoom(&mut self, zoom_factor: f32) {
+        self.set_distance(GLOBE_RADIUS + self.altitude() * zoom_factor);
+    }
+
+    /// For scaling rotation speed with altitude
+    fn rotate_scale(&self) -> f32 {
+        self.altitude() / GLOBE_RADIUS
+    }
+
     /// Sets the distance of the [OrbitCamera] from the target.
     ///
     /// Arguments:
@@ -80,29 +95,12 @@ impl OrbitCamera {
     /// * `distance`: The euclidean distance between the cameras' eye and the target.
     pub fn set_distance(&mut self, distance: f32) {
         self.distance = distance.clamp(
-            self.bounds.min_distance.unwrap_or(MIN_DIST),
-            self.bounds.max_distance.unwrap_or(MAX_DIST),
+            self.bounds.min_distance.unwrap_or(GLOBE_RADIUS + MIN_ALTITUDE),
+            self.bounds.max_distance.unwrap_or(GLOBE_RADIUS + MAX_ALTITUDE),
         );
         self.update();
     }
 
-    pub fn get_percent_zoom_out(&self) -> f32 {
-        let min_dist = self.bounds.min_distance.unwrap_or(MIN_DIST);
-        let max_dist = self.bounds.max_distance.unwrap_or(MAX_DIST);
-        (self.distance - min_dist) / (max_dist - min_dist)
-    }
-
-    /// Incrementally changes the distance of the [OrbitCamera] from the target.
-    ///
-    /// Arguments:
-    ///
-    /// `delta`: The amount by which the distance will be changed.
-    pub fn add_distance(&mut self, delta: f32) {
-        let perc_zoom = self.get_percent_zoom_out();
-        self.set_distance(self.distance + delta * perc_zoom.max(0.08));
-        log::trace!("{} % ", (2.0 - self.get_percent_zoom_out()));
-
-    }
 
     /// Sets the pitch of the [OrbitCamera].
     ///
@@ -120,8 +118,7 @@ impl OrbitCamera {
     ///
     /// `delta`: The amount by which the pitch will be changed.
     pub fn add_pitch(&mut self, delta: f32) {
-        let perc_zoom = self.get_percent_zoom_out();
-        self.set_pitch(self.pitch + (delta * perc_zoom.max(0.02)));
+        self.set_pitch(self.pitch + delta * self.rotate_scale());
     }
 
     /// Sets the yaw of the [OrbitCamera].
@@ -141,8 +138,7 @@ impl OrbitCamera {
     /// * `delta`: The amount by which the yaw will be changed.
     pub fn add_yaw(&mut self, delta: f32) {
         let perc_pitch = 1.0 + (self.pitch.abs() / self.bounds.max_pitch);
-        let perc_zoom = self.get_percent_zoom_out();
-        self.set_yaw(self.yaw + (delta * perc_zoom.max(0.02) * perc_pitch));
+        self.set_yaw(self.yaw + delta * self.rotate_scale() * perc_pitch);
     }
 
     // function easeInOutCubic(x: number): number {
@@ -151,11 +147,9 @@ impl OrbitCamera {
 
     /// Updates the camera after changing `distance`, `pitch` or `yaw`.
     fn update(&mut self) {
-        self.eye = calculate_cartesian_eye_position(
-            self.pitch,
-            self.yaw,
-            self.distance,
-        );
+        self.eye = calculate_cartesian_eye_position(self.pitch, self.yaw, self.distance);
+        self.znear = self.altitude().max(MIN_ALTITUDE) * 0.5;
+        self.zfar = self.distance + GLOBE_RADIUS;
     }
 
     /// Creates a world-space ray from a given pixel. 

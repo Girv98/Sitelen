@@ -55,11 +55,7 @@ impl CameraController {
                     }
                 };
 
-                if scroll_amount.is_sign_positive() {
-                    camera.add_distance(-self.zoom_delta);
-                } else {
-                    camera.add_distance(self.zoom_delta);
-                }
+                camera.zoom(self.zoom_delta.powf(-scroll_amount.clamp(-3.0, 3.0)));
 
                 window.request_redraw();
             }

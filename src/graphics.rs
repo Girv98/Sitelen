@@ -5,8 +5,8 @@ use wgpu::{Adapter, BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDes
 use winit::{dpi::{PhysicalPosition, PhysicalSize}, event::WindowEvent, event_loop::EventLoopProxy, window::Window};
 
 use crate::{
-    camera::{CameraUniform, OrbitCamera, controller::CameraController}, 
-    geo::{self, Document, GeoPoint}, 
+    camera::{CameraUniform, OrbitCamera, controller::CameraController, orbit::{MAX_ALTITUDE, MIN_ALTITUDE}}, 
+    geo::{self, Document, GLOBE_RADIUS, GeoPoint}, 
     light::LightUniform, 
     markers::{MarkerInstance, MarkerRenderer}, 
     texture::Texture, 
@@ -30,8 +30,9 @@ fn create_camera(size: PhysicalSize<u32>) -> (OrbitCamera, CameraController, Cam
         Vec3::new(0.0, 0.0, 0.0),
         size.width as f32 / size.height as f32,
     );
-    camera.bounds.min_distance = Some(10.0);
-    let camera_controller = CameraController::new(0.002, 0.5);
+    camera.bounds.min_distance = Some(GLOBE_RADIUS + MIN_ALTITUDE);
+    camera.bounds.max_distance = Some(GLOBE_RADIUS + MAX_ALTITUDE);
+    let camera_controller = CameraController::new(0.002, 1.15);
 
     let mut camera_uniform = CameraUniform::default();
     camera_uniform.update_view_proj(&camera);
