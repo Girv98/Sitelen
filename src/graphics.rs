@@ -8,6 +8,7 @@ use crate::{
     camera::{CameraUniform, OrbitCamera, controller::CameraController}, 
     geo::{self, Document, GeoPoint}, 
     light::LightUniform, 
+    markers::{MarkerInstance, MarkerRenderer}, 
     texture::Texture, 
     vertex::Vertex
 };
@@ -257,6 +258,16 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
 
     let (vertex_buffer, index_buffer, num_indices) = create_verts(&device);
 
+    let markers = MarkerRenderer::new(
+        &device,
+        &camera_bind_group_layout,
+        surface_config.format,
+        MSAA_SAMPLE_COUNT,
+        surface_config.width,
+        surface_config.height,
+        6.0 * window.scale_factor() as f32,
+    );
+
     let gfx = Graphics {
         window: window.clone(),
         instance,
@@ -288,6 +299,7 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
         light_bind_group,
 
         document: Document::default(),
+        markers,
     };
 
     let _ = proxy.send_event(gfx);
@@ -375,6 +387,7 @@ pub struct Graphics {
     light_buffer: Buffer,
     light_bind_group: BindGroup,
     document: Document,
+    markers: MarkerRenderer
 }
 
 impl Graphics {
@@ -397,6 +410,8 @@ impl Graphics {
         );
 
         self.surface.configure(&self.device, &self.surface_config);
+
+        self.markers.resize(&self.queue, self.surface_config.width, self.surface_config.height);
 
         self.camera.aspect = self.surface_config.width as f32 / self.surface_config.height as f32;
 
@@ -446,12 +461,14 @@ impl Graphics {
             let (lat, lon) = p.lat_lon_degrees();
             log::debug!("added point lat {lat:.2}, lon {lon:.2}");
             self.document.add_point(p);
+            self.rebuild_markers();
             self.window.request_redraw();
         }
     }
 
     pub fn finish_path(&mut self) {
         self.document.finish_path();
+        self.rebuild_markers();
         log::debug!("finished new path {:?}", self.document.paths)
     }
 
@@ -512,11 +529,31 @@ impl Graphics {
             r_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
             r_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
             r_pass.draw_indexed(0..self.num_indices, 0, 0..1);
+            self.markers.draw(&mut r_pass, &self.camera_bind_group);
 
         } // `r_pass` dropped here
 
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(frame);
+    }
+
+    fn rebuild_markers(&mut self) {
+        let last_path_i = self.document.paths.len().saturating_sub(1);
+        let instances: Vec<MarkerInstance> = self.document.paths.iter()
+            .enumerate().flat_map(|(path_i, path)| {
+                let last_point_i = path.points.len().saturating_sub(1);
+                path.points.iter().enumerate().map(move |(point_i, point)| MarkerInstance {
+                    position: point.as_world(geo::GLOBE_RADIUS).to_array(),
+                    // NOTE: Highlight newest point, will probably get rid of this
+                    color: if path_i == last_path_i && point_i == last_point_i {
+                        [1.0, 0.55, 0.1]
+                    } else {
+                        [1.0, 1.0, 1.0]
+                    },
+                })
+            })
+            .collect();
+        self.markers.set_instances(&self.device, &instances);
     }
 
     pub fn process_camera_event(&mut self,  event: &WindowEvent) {
