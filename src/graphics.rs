@@ -192,14 +192,15 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
     let surface = instance.create_surface(Arc::clone(&window)).unwrap();
     let adapter = instance
         .request_adapter(&RequestAdapterOptions {
-            power_preference: PowerPreference::default(), // Power preference for the device
-            force_fallback_adapter: false, // Indicates that only a fallback ("software") adapter can be used
-            compatible_surface: Some(&surface), // Guarantee that the adapter can render to this surface
+            power_preference: PowerPreference::default(),
+            force_fallback_adapter: false,
+            compatible_surface: Some(&surface),
             apply_limit_buckets: false, 
         })
         .await
         .expect("Could not get an adapter (GPU).");
 
+    // println!("{:?}", adapter.get_info().backend);
     let supported_features = adapter.features();
     let wanted_features = Features::POLYGON_MODE_LINE;
 
@@ -215,6 +216,7 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
                 memory_hints: MemoryHints::Performance,
                 trace: Trace::Off,
                 experimental_features: ExperimentalFeatures::disabled(),
+                default_queue: wgpu::wgt::QueueDescriptor { label: None },
             }
         )
         .await
@@ -561,7 +563,7 @@ impl Graphics {
 
         } // `r_pass` dropped here
 
-        self.queue.submit(Some(encoder.finish()));
+        self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
     }
 
