@@ -10,7 +10,6 @@ use crate::{
     light::LightUniform, 
     markers::{MarkerInstance, MarkerRenderer}, 
     texture::Texture, 
-    vertex::Vertex
 };
 
 /// The number of samples taken when using multisample anti-aliasing.
@@ -52,7 +51,7 @@ fn create_camera_bind_group(device: &Device, camera_uniform: &CameraUniform) -> 
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 entries: &[wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -166,24 +165,24 @@ fn create_texture(device: &Device, queue: &Queue, surface_config: &SurfaceConfig
 
 }
 
-fn create_verts(device: &Device) -> (Buffer, Buffer, u32) {
-    let (vertices, indices) = crate::sphere::get_sphere_vertices(10.0);
+// fn create_verts(device: &Device) -> (Buffer, Buffer, u32) {
+//     let (vertices, indices) = crate::sphere::get_sphere_vertices(10.0);
 
-    let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("Vertex Buffer"),
-        contents: bytemuck::cast_slice(&vertices),
-        usage: wgpu::BufferUsages::VERTEX,
-    });
+//     let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+//         label: Some("Vertex Buffer"),
+//         contents: bytemuck::cast_slice(&vertices),
+//         usage: wgpu::BufferUsages::VERTEX,
+//     });
 
-    let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("Index Buffer"),
-        contents: bytemuck::cast_slice(&indices),
-        usage: wgpu::BufferUsages::INDEX,
-    });
-    let num_indices = indices.len() as u32;
+//     let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+//         label: Some("Index Buffer"),
+//         contents: bytemuck::cast_slice(&indices),
+//         usage: wgpu::BufferUsages::INDEX,
+//     });
+//     let num_indices = indices.len() as u32;
 
-    (vertex_buffer, index_buffer, num_indices)
-}
+//     (vertex_buffer, index_buffer, num_indices)
+// }
 
 pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics>) {
     let instance = Instance::default();
@@ -257,7 +256,7 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
 
     let render_pipeline = create_pipeline(&device, render_pipeline_layout,surface_config.format);
 
-    let (vertex_buffer, index_buffer, num_indices) = create_verts(&device);
+    // let (vertex_buffer, index_buffer, num_indices) = create_verts(&device);
 
     let markers = MarkerRenderer::new(
         &device,
@@ -280,9 +279,9 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
         queue,
         render_pipeline,
 
-        vertex_buffer,
-        index_buffer,
-        num_indices,
+        // vertex_buffer,
+        // index_buffer,
+        // num_indices,
 
         multisampled_framebuffer,
         depth_texture_view,
@@ -306,20 +305,19 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
     let _ = proxy.send_event(gfx);
 }
 
-
 fn create_pipeline(device: &Device, layout: PipelineLayout, swap_chain_format: TextureFormat) -> RenderPipeline {
     let shader = device.create_shader_module(ShaderModuleDescriptor {
-        label: Some("Shader"),
-        source: ShaderSource::Wgsl(Cow::Borrowed(include_str!("shaders/shader.wgsl"))),
+        label: Some("Globe Shader"),
+        source: ShaderSource::Wgsl(Cow::Borrowed(include_str!("shaders/globe.wgsl"))),
     });
 
     device.create_render_pipeline(&RenderPipelineDescriptor {
-        label: Some("Render Pipeline"),
+        label: Some("Globe Pipeline"),
         layout: Some(&layout),
         vertex: VertexState {
             module: &shader,
             entry_point: Some("vs_main"),
-            buffers: &[Some(Vertex::desc())],
+            buffers: &[],
             compilation_options: Default::default(),
         },
         fragment: Some(FragmentState {
@@ -330,15 +328,8 @@ fn create_pipeline(device: &Device, layout: PipelineLayout, swap_chain_format: T
         }),
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleList,
-            strip_index_format: None,
-            front_face: wgpu::FrontFace::Ccw,
-            cull_mode: Some(wgpu::Face::Back),
-            // Requires Features::NON_FILL_POLYGON_MODE
-            polygon_mode: wgpu::PolygonMode::Fill,
-            // Requires Features::DEPTH_CLIP_CONTROL
-            unclipped_depth: false,
-            // Requires Features::CONSERVATIVE_RASTERIZATION
-            conservative: false,
+            cull_mode: None,
+            ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Depth32Float,
@@ -356,7 +347,6 @@ fn create_pipeline(device: &Device, layout: PipelineLayout, swap_chain_format: T
     })
 }
 
-
 #[derive(Debug)]
 pub struct Graphics {
     window: Arc<Window>,
@@ -369,15 +359,15 @@ pub struct Graphics {
     queue: Queue,
     render_pipeline: RenderPipeline,
     // Triangles
-    vertex_buffer: Buffer,
-    index_buffer: Buffer,
-    num_indices: u32,
+    // vertex_buffer: Buffer,
+    // index_buffer: Buffer,
+    // num_indices: u32,
     // Texture Stuff
     multisampled_framebuffer: TextureView,
     depth_texture_view: TextureView,
     diffuse_texture: Texture,
     diffuse_bind_group: BindGroup,
-    // The camera used for rendering the scene.
+    // Camera Stuff
     camera: OrbitCamera,
     camera_buffer: Buffer,
     camera_bind_group: BindGroup,
@@ -526,10 +516,8 @@ impl Graphics {
             r_pass.set_bind_group(0, &self.diffuse_bind_group, &[]);
             r_pass.set_bind_group(1, &self.camera_bind_group, &[]);
             r_pass.set_bind_group(2, &self.light_bind_group, &[]);
+            r_pass.draw(0..3, 0..1);
 
-            r_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-            r_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            r_pass.draw_indexed(0..self.num_indices, 0, 0..1);
             self.markers.draw(&mut r_pass, &self.camera_bind_group);
 
         } // `r_pass` dropped here
