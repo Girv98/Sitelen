@@ -37,6 +37,26 @@ impl GeoPoint {
     pub fn as_world(&self, radius: f32) -> Vec3 {
         self.0.as_vec3() * radius
     }
+
+    /// Angle between `self` and `other` in radians
+    pub fn angle_to(&self, other: &GeoPoint) -> f64 {
+        self.0.cross(other.0).length().atan2(self.0.dot(other.0))
+    }
+
+    /// Simple slerp algo from `self` to `other` along the great circle
+    pub fn slerp(&self, other: &GeoPoint, t: f64) -> DVec3 {
+        let theta = self.angle_to(other);
+        let theta_sin = theta.sin();
+        if theta_sin.abs() < 1e-12 { return self.0 }
+        (self.0 * ((1.0 - t) * theta).sin() + other.0 * (t * theta).sin()) / theta_sin
+    }
+
+    /// Points along the arc from `self` to `other` including endpoints
+    pub fn arc(&self, other: &GeoPoint, max_step: f64) -> Vec<DVec3> {
+        // TODO: We end up calculating the angle n+1 times here, when it should never change
+        let num_steps = ((self.angle_to(other) / max_step).ceil() as usize).max(1);
+        (0..=num_steps).map(|i| self.slerp(other, i as f64 / num_steps as f64)).collect()
+    }
 }
 
 pub struct Ray {
@@ -45,7 +65,7 @@ pub struct Ray {
 }
 
 /// Intersect a ray with a sphere centred at the origin.
-/// Returns the nearest hit in front of the ray origin.
+/// Returns nearest hit in front of the ray origin.
 pub fn ray_sphere(ray: &Ray, radius: f32) -> Option<DVec3> {
     let ray_origin = ray.origin.as_dvec3();
     let ray_dir = ray.dir.as_dvec3();
@@ -56,7 +76,10 @@ pub fn ray_sphere(ray: &Ray, radius: f32) -> Option<DVec3> {
     let disc = b * b - c;
     if disc < 0.0 { return None } // missed
     let t = -b - disc.sqrt();
-    if t < 0.0 { return None } // sphere is behind the ray (or origin is inside it)
+    // sphere is behind the ray or origin is inside 
+    // NOTE: this should never happen as ray origin is from camera eye 
+    // and camera is always above the globe
+    if t < 0.0 { return None } 
     
     Some(ray_origin + ray_dir * t)
 }

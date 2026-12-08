@@ -42,6 +42,7 @@ pub struct MarkerRenderer {
     instance_buffer: Option<wgpu::Buffer>,
     count: u32,
     radius_px: f32,
+    capacity: usize,
 }
 
 impl MarkerRenderer {
@@ -142,6 +143,7 @@ impl MarkerRenderer {
             instance_buffer: None,
             count: 0,
             radius_px,
+            capacity: 0,
         }
     }
 
@@ -154,18 +156,25 @@ impl MarkerRenderer {
         queue.write_buffer(&self.params_buffer, 0, bytemuck::bytes_of(&params));
     }
 
-    pub fn set_instances(&mut self, device: &wgpu::Device, instances: &[MarkerInstance]) {
-        // TODO: use queue.write_buffer instead
+    pub fn set_instances(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, instances: &[MarkerInstance]) {
+        if instances.is_empty() { return }
         self.count = instances.len() as u32;
-        self.instance_buffer = if instances.is_empty() {
-            None
-        } else {
-            Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+
+        if self.instance_buffer.is_none() || instances.len() > self.capacity
+        {
+            self.capacity = (instances.len() * 2).max(64);
+            self.instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Marker Instances"),
-                contents: bytemuck::cast_slice(instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            }))
-        };
+                size: (self.capacity * std::mem::size_of::<MarkerInstance>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false
+            }));
+        }
+        queue.write_buffer(
+            self.instance_buffer.as_ref().unwrap(),
+            0,
+            bytemuck::cast_slice(instances),
+        );
     }
 
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, camera_bind_group: &wgpu::BindGroup) {
@@ -174,6 +183,6 @@ impl MarkerRenderer {
         pass.set_bind_group(0, camera_bind_group, &[]);
         pass.set_bind_group(1, &self.params_bind_group, &[]);
         pass.set_vertex_buffer(0, buffer.slice(..));
-        pass.draw(0..6, 0..self.count); // TODO: using 6 vertices instead of 4
+        pass.draw(0..6, 0..self.count);
     }
 }

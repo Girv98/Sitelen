@@ -62,6 +62,12 @@ impl App {
             gfx.left_click();
         }
     }
+
+    fn cursor_left(&mut self) {
+        if let State::Ready(gfx) = &mut self.state {
+            gfx.cursor_left();
+        }
+    }
 }
 
 
@@ -118,6 +124,7 @@ impl ApplicationHandler<Graphics> for App {
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 self.left_click();
             }
+            WindowEvent::CursorLeft { .. } => self.cursor_left(),
             _ => {}
         }
 

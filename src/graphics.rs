@@ -8,6 +8,7 @@ use crate::{
     camera::{CameraUniform, OrbitCamera, controller::CameraController, orbit::{MAX_ALTITUDE, MIN_ALTITUDE}}, 
     geo::{self, Document, GLOBE_RADIUS, GeoPoint}, 
     light::LightUniform, 
+    lines::{LineInstance, LineRenderer}, 
     markers::{MarkerInstance, MarkerRenderer}, 
     texture::Texture, 
 };
@@ -19,6 +20,8 @@ use crate::{
 // #[cfg(not(feature = "msaa"))]
 const MSAA_SAMPLE_COUNT: u32 = 1;
 
+/// Maximum angle between arc samples (0.25 degrees).
+const ARC_STEP: f64 = 0.25 * std::f64::consts::PI / 180.0;
 
 
 fn create_camera(size: PhysicalSize<u32>) -> (OrbitCamera, CameraController, CameraUniform) {
@@ -268,6 +271,26 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
         6.0 * window.scale_factor() as f32,
     );
 
+    let lines = LineRenderer::new(
+        &device,
+        &camera_bind_group_layout,
+        surface_config.format,
+        MSAA_SAMPLE_COUNT,
+        surface_config.width,
+        surface_config.height,
+        3.0 * window.scale_factor() as f32,
+    );
+
+    let preview = LineRenderer::new(
+        &device,
+        &camera_bind_group_layout,
+        surface_config.format,
+        MSAA_SAMPLE_COUNT,
+        surface_config.width,
+        surface_config.height,
+        3.0 * window.scale_factor() as f32,
+    );
+
     let gfx = Graphics {
         window: window.clone(),
         instance,
@@ -300,6 +323,9 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
 
         document: Document::default(),
         markers,
+        lines,
+        preview,
+        cursor_inside: false,
     };
 
     let _ = proxy.send_event(gfx);
@@ -377,8 +403,12 @@ pub struct Graphics {
     light_uniform: LightUniform,
     light_buffer: Buffer,
     light_bind_group: BindGroup,
+    // Doc Stuff TODO: refactor out of graphics
     document: Document,
-    markers: MarkerRenderer
+    markers: MarkerRenderer,
+    lines: LineRenderer,
+    preview: LineRenderer,
+    cursor_inside: bool, // Cursor inside window
 }
 
 impl Graphics {
@@ -402,6 +432,8 @@ impl Graphics {
 
         self.surface.configure(&self.device, &self.surface_config);
 
+        self.lines.resize(&self.queue, self.surface_config.width, self.surface_config.height);
+        self.preview.resize(&self.queue, self.surface_config.width, self.surface_config.height);
         self.markers.resize(&self.queue, self.surface_config.width, self.surface_config.height);
 
         self.camera.aspect = self.surface_config.width as f32 / self.surface_config.height as f32;
@@ -430,10 +462,14 @@ impl Graphics {
             0,
             bytemuck::cast_slice(&[self.light_uniform]),
         );
+
+        self.rebuild_preview();
     }
 
     pub fn update_cursor_position(&mut self, pos: PhysicalPosition<f64>) {
         self.cursor_pos = pos.cast();
+        self.cursor_inside = true;
+        self.window.request_redraw();
     }
 
     /// Returns the globe point under the cursor, if any.
@@ -452,6 +488,7 @@ impl Graphics {
             let (lat, lon) = p.lat_lon_degrees();
             log::debug!("added point lat {lat:.2}, lon {lon:.2}");
             self.document.add_point(p);
+            self.rebuild_lines();
             self.rebuild_markers();
             self.window.request_redraw();
         }
@@ -460,7 +497,7 @@ impl Graphics {
     pub fn finish_path(&mut self) {
         self.document.finish_path();
         self.rebuild_markers();
-        log::debug!("finished new path {:?}", self.document.paths)
+        self.window.request_redraw();
     }
 
     pub fn draw(&mut self) {
@@ -518,6 +555,8 @@ impl Graphics {
             r_pass.set_bind_group(2, &self.light_bind_group, &[]);
             r_pass.draw(0..3, 0..1);
 
+            self.lines.draw(&mut r_pass, &self.camera_bind_group);
+            self.preview.draw(&mut r_pass, &self.camera_bind_group);
             self.markers.draw(&mut r_pass, &self.camera_bind_group);
 
         } // `r_pass` dropped here
@@ -542,7 +581,49 @@ impl Graphics {
                 })
             })
             .collect();
-        self.markers.set_instances(&self.device, &instances);
+        self.markers.set_instances(&self.device, &self.queue, &instances);
+    }
+
+    fn rebuild_lines(&mut self) {
+        let mut instances = Vec::new();
+        for path in &self.document.paths {
+            for pair in path.points.windows(2) {
+                Self::push_arc(&mut instances, &pair[0], &pair[1], Self::LINE_COLOR);
+            }
+        }
+        self.lines.set_instances(&self.device, &self.queue, &instances);
+    }
+
+    fn rebuild_preview(&mut self) {
+        let mut instances = Vec::new();
+        if self.cursor_inside {
+            let last = self.document.paths.last().and_then(|p| p.points.last()).copied();
+            if let (Some(last), Some(cursor)) = (last, self.pick_globe()) {
+                if last.angle_to(&cursor) > 1e-9 {
+                    Self::push_arc(&mut instances, &last, &cursor, Self::PREVIEW_COLOR);
+                }
+            }
+        }
+        self.preview.set_instances(&self.device, &self.queue, &instances);
+    }
+
+    const LINE_COLOR: [f32; 3] = [0.2, 0.8, 1.0];
+    const PREVIEW_COLOR: [f32; 3] = [0.75, 0.92, 1.0];
+
+    fn push_arc(out: &mut Vec<LineInstance>, a: &GeoPoint, b: &GeoPoint, color: [f32; 3]) {
+        let samples = a.arc(b, ARC_STEP);
+        for w in samples.windows(2) {
+            out.push(LineInstance {
+                a: (w[0] * GLOBE_RADIUS as f64).as_vec3().to_array(),
+                b: (w[1] * GLOBE_RADIUS as f64).as_vec3().to_array(),
+                color,
+            });
+        }
+    }
+
+    pub fn cursor_left(&mut self) {
+        self.cursor_inside = false;
+        self.window.request_redraw();
     }
 
     pub fn process_camera_event(&mut self,  event: &WindowEvent) {

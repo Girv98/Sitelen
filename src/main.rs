@@ -7,6 +7,7 @@ mod texture;
 mod vertex;
 mod geo;
 mod markers;
+mod lines;
 
 use winit::event_loop::{ControlFlow, EventLoop};
 
