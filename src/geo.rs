@@ -67,11 +67,28 @@ impl GeoPoint {
     /// 
     /// NOTE: `tangent` must be perpendicular to `anchor`.
     pub fn exp_map(anchor: DVec3, tangent: DVec3) -> DVec3 {
-        debug_assert!((anchor.length() - 1.0).abs() < f64::EPSILON, "anchor must be normalised");
-        debug_assert!(anchor.dot(tangent).abs() < f64::EPSILON, "`tangent` must be perpendicular");
+        debug_assert!(anchor.is_normalized(), "anchor must be normalised");
+        debug_assert!(anchor.dot(tangent).abs() < TOLERANCE, "tangent must be perpendicular");
         let len = tangent.length();
         if len < TOLERANCE { return anchor }
         anchor * len.cos() + (tangent / len) * len.sin()
+    }
+
+    /// Inverse of exponential map
+    /// 
+    /// Gets the tangent at `anchor` that is pointing to `point`
+    pub fn log_map(anchor: DVec3, point: DVec3) -> DVec3 {
+        debug_assert!(anchor.is_normalized(), "anchor must be normalised");
+        debug_assert!(point.is_normalized(), "point must be normalised");
+        
+        let cos_angle = anchor.dot(point);
+        let tangent = point - anchor * cos_angle;
+        let len = tangent.length();
+        if len < TOLERANCE { 
+            DVec3::ZERO 
+        } else { 
+            (tangent / len) * len.atan2(cos_angle) 
+        }
     }
 
     /// Angle between `self` and `other` in radians
