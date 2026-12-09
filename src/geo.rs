@@ -2,6 +2,8 @@ use glam::{DVec3, Vec3};
 
 pub const GLOBE_RADIUS: f32 = 10.0;
 
+const TOLERANCE: f64 = 1e-12; // Use Epsilon
+
 /// A point on the globe canvas
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GeoPoint(pub DVec3);
@@ -38,23 +40,54 @@ impl GeoPoint {
         self.0.as_vec3() * radius
     }
 
-    /// Angle between `self` and `other` in radians
-    pub fn angle_to(&self, other: &GeoPoint) -> f64 {
-        self.0.cross(other.0).length().atan2(self.0.dot(other.0))
+    /// Angle between two vectors in radians
+    pub fn angle(a: DVec3, b: DVec3) -> f64 {
+        a.cross(b).length().atan2(a.dot(b))
     }
 
-    /// Simple slerp algo from `self` to `other` along the great circle
-    pub fn slerp(&self, other: &GeoPoint, t: f64) -> DVec3 {
-        let theta = self.angle_to(other);
+    /// Slerp between two vectors
+    pub fn slerp_vectors(a: DVec3, b: DVec3, t: f64) -> DVec3 {
+        let theta = Self::angle(a, b);
         let theta_sin = theta.sin();
-        if theta_sin.abs() < 1e-12 { return self.0 }
-        (self.0 * ((1.0 - t) * theta).sin() + other.0 * (t * theta).sin()) / theta_sin
+        if theta_sin.abs() < TOLERANCE { return a }
+        (a * ((1.0 - t) * theta).sin() + b * (t * theta).sin()) / theta_sin
+    }
+
+    /// de Casteljau Cubic Bezier
+    pub fn cubic_point(p: [DVec3; 4], t: f64) -> DVec3 {
+        let q0 = Self::slerp_vectors(p[0], p[1], t);
+        let q1 = Self::slerp_vectors(p[1], p[2], t);
+        let q2 = Self::slerp_vectors(p[2], p[3], t);
+        let r0 = Self::slerp_vectors(q0, q1, t);
+        let r1 = Self::slerp_vectors(q1, q2, t);
+        Self::slerp_vectors(r0, r1, t)
+    }
+
+    /// Exponential Map. Walk `tangent` from `anchor` along great circle. 
+    /// 
+    /// NOTE: `tangent` must be perpendicular to `anchor`.
+    pub fn exp_map(anchor: DVec3, tangent: DVec3) -> DVec3 {
+        debug_assert!((anchor.length() - 1.0).abs() < f64::EPSILON, "anchor must be normalised");
+        debug_assert!(anchor.dot(tangent).abs() < f64::EPSILON, "`tangent` must be perpendicular");
+        let len = tangent.length();
+        if len < TOLERANCE { return anchor }
+        anchor * len.cos() + (tangent / len) * len.sin()
+    }
+
+    /// Angle between `self` and `other` in radians
+    pub fn angle_to(&self, other: &GeoPoint) -> f64 {
+        Self::angle(self.0, other.0)
+    }
+
+    /// Simple slerp from `self` to `other` along the great circle
+    pub fn slerp(&self, other: &GeoPoint, t: f64) -> DVec3 {
+        Self::slerp_vectors(self.0, other.0, t)
     }
 
     /// Slerp from `self` to `other` using the precalculated angle between them
     pub fn slerp_with_angle(&self, theta: f64, other: &GeoPoint, t: f64) -> DVec3 {
         let theta_sin = theta.sin();
-        if theta_sin.abs() < 1e-12 { return self.0 }
+        if theta_sin.abs() < TOLERANCE { return self.0 }
         (self.0 * ((1.0 - t) * theta).sin() + other.0 * (t * theta).sin()) / theta_sin
     }
 
@@ -91,11 +124,110 @@ pub fn ray_sphere(ray: &Ray, radius: f32) -> Option<DVec3> {
     Some(ray_origin + ray_dir * t)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeKind {
+    Corner,
+    Smooth,
+    Symmetric,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Node {
+    pub kind: NodeKind,
+    pub anchor: GeoPoint,
+    pub in_handle: DVec3,
+    pub out_handle: DVec3,
+}
+
+impl Node {
+    pub fn corner(anchor: GeoPoint) -> Self {
+        Self { anchor, in_handle: DVec3::ZERO, out_handle: DVec3::ZERO, kind: NodeKind::Corner }
+    }
+
+    fn to_tangent(&self, vector: DVec3) -> DVec3 {
+        vector - self.anchor.0 * self.anchor.0.dot(vector)
+    }
+
+    pub fn control_in(&self)  -> DVec3 { GeoPoint::exp_map(self.anchor.0, self.in_handle ) }
+    pub fn control_out(&self) -> DVec3 { GeoPoint::exp_map(self.anchor.0, self.out_handle) }
+
+    pub fn set_in_handle(&mut self, vector: DVec3) {
+        self.in_handle = self.to_tangent(vector);
+        match self.kind {
+            NodeKind::Corner => {}
+            NodeKind::Symmetric => self.out_handle = -self.in_handle,
+            NodeKind::Smooth => {
+                if self.in_handle.length() > TOLERANCE {
+                    self.out_handle = -self.in_handle.normalize() * self.out_handle.length();
+                }
+            }
+        }
+    }
+
+    pub fn set_out_handle(&mut self, vector: DVec3) {
+        self.out_handle = self.to_tangent(vector);
+        match self.kind {
+            NodeKind::Corner => {}
+            NodeKind::Symmetric => self.in_handle = -self.out_handle,
+            NodeKind::Smooth => {
+                if self.out_handle.length() > TOLERANCE {
+                    self.in_handle = -self.out_handle.normalize() * self.in_handle.length();
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Path {
-    pub points: Vec<GeoPoint>,
+    // id: String?
+    pub nodes: Vec<Node>,
+    pub closed: bool,
     // Fill colour?
+    // Stroke colour?
+    // Stroke width?
 }
+
+impl Path {
+    fn segment_count(&self) -> usize {
+        if self.closed && self.nodes.len() > 1 {
+            self.nodes.len()
+        } else { 
+            self.nodes.len().saturating_sub(1) 
+        }
+    }
+
+    /// Control points of given segment.
+    /// Wraps if path is closed
+    fn segment(&self, segment: usize) -> [DVec3; 4] {
+        let a = &self.nodes[segment];
+        let b = &self.nodes[(segment + 1) % self.nodes.len()];
+        [a.anchor.0, a.control_out(), b.control_in(), b.anchor.0]
+    }
+
+    /// Sample points along the path of cubic bezier
+    pub fn sample(&self, max_step: f64) -> Vec<DVec3> {
+        debug_assert!(max_step > 0.0);
+        let mut out = Vec::with_capacity(1);
+
+        for segment in 0..self.segment_count() {
+            let points = self.segment(segment);
+            let chord_len = GeoPoint::angle(points[0], points[1]) + GeoPoint::angle(points[1], points[2]) + GeoPoint::angle(points[2], points[3]);
+            
+            let sub_count = ((chord_len / max_step).ceil() as usize).max(1);
+            out.reserve(sub_count);
+            
+            for step in (if segment == 0 { 0 } else { 1 })..=sub_count {
+                out.push(GeoPoint::cubic_point(points, step as f64 / sub_count as f64));
+            }
+        }
+        if out.is_empty() && let Some(first_node) = self.nodes.first() {
+            out.push(first_node.anchor.0);
+        }
+        out
+    }
+}
+
 
 #[derive(Debug, Default)]
 pub struct Document {
@@ -104,16 +236,34 @@ pub struct Document {
 }
 
 impl Document {
-    pub fn add_point(&mut self, p: GeoPoint) {
+    pub fn add_point(&mut self, point: GeoPoint) {
         if self.paths.is_empty() {
             self.paths.push(Path::default());
         }
-        self.paths.last_mut().unwrap().points.push(p);
+        self.paths.last_mut().unwrap().nodes.push(Node::corner(point));
     }
 
     pub fn finish_path(&mut self) {
-        if self.paths.last().is_some_and(|p| !p.points.is_empty()) {
+        if self.paths.last().is_some_and(|p| !p.nodes.is_empty()) {
             self.paths.push(Path::default());
         }
+    }
+
+    pub fn last_anchor(&self) -> Option<GeoPoint> {
+        self.paths.last().and_then(|point| point.nodes.last()).map(|node| node.anchor)
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn points_with_no_handles_stay_on_the_great_circle() {
+        let a = GeoPoint::from_lat_lon(0.2, 0.3);
+        let b = GeoPoint::from_lat_lon(-0.4, 1.9);
+        let mid = GeoPoint::cubic_point([a.0, a.0, b.0, b.0], 0.5);
+        assert!(mid.distance(GeoPoint::slerp_vectors(a.0, b.0, 0.5)) < TOLERANCE);
     }
 }

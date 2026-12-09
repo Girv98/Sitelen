@@ -571,11 +571,11 @@ impl Graphics {
         let last_path_i = self.document.paths.len().saturating_sub(1);
         let instances: Vec<MarkerInstance> = self.document.paths.iter()
             .enumerate().flat_map(|(path_i, path)| {
-                let last_point_i = path.points.len().saturating_sub(1);
-                path.points.iter().enumerate().map(move |(point_i, point)| MarkerInstance {
-                    position: point.as_world(geo::GLOBE_RADIUS).to_array(),
+                let last_node_i = path.nodes.len().saturating_sub(1);
+                path.nodes.iter().enumerate().map(move |(node_i, node)| MarkerInstance {
+                    position: node.anchor.as_world(geo::GLOBE_RADIUS).to_array(),
                     // NOTE: Highlight newest point, will probably get rid of this
-                    color: if path_i == last_path_i && point_i == last_point_i {
+                    color: if path_i == last_path_i && node_i == last_node_i {
                         [1.0, 0.55, 0.1]
                     } else {
                         [1.0, 1.0, 1.0]
@@ -589,8 +589,12 @@ impl Graphics {
     fn rebuild_lines(&mut self) {
         let mut instances = Vec::new();
         for path in &self.document.paths {
-            for pair in path.points.windows(2) {
-                Self::push_arc(&mut instances, &pair[0], &pair[1], Self::LINE_COLOR);
+            for window in path.sample(ARC_STEP).windows(2) {
+                instances.push(LineInstance {
+                    a: (window[0] * GLOBE_RADIUS as f64).as_vec3().to_array(),
+                    b: (window[1] * GLOBE_RADIUS as f64).as_vec3().to_array(),
+                    color: Self::LINE_COLOR,
+                });
             }
         }
         self.lines.set_instances(&self.device, &self.queue, &instances);
@@ -599,7 +603,7 @@ impl Graphics {
     fn rebuild_preview(&mut self) {
         let mut instances = Vec::new();
         if self.cursor_inside {
-            let last = self.document.paths.last().and_then(|p| p.points.last()).copied();
+            let last = self.document.last_anchor();
             if let (Some(last), Some(cursor)) = (last, self.pick_globe()) {
                 if last.angle_to(&cursor) > 1e-9 {
                     Self::push_arc(&mut instances, &last, &cursor, Self::PREVIEW_COLOR);
@@ -612,12 +616,13 @@ impl Graphics {
     const LINE_COLOR: [f32; 3] = [0.2, 0.8, 1.0];
     const PREVIEW_COLOR: [f32; 3] = [0.75, 0.92, 1.0];
 
+    // NOTE: Will only be used for Line tool previews
     fn push_arc(out: &mut Vec<LineInstance>, a: &GeoPoint, b: &GeoPoint, color: [f32; 3]) {
         let samples = a.arc(b, ARC_STEP);
-        for w in samples.windows(2) {
+        for window in samples.windows(2) {
             out.push(LineInstance {
-                a: (w[0] * GLOBE_RADIUS as f64).as_vec3().to_array(),
-                b: (w[1] * GLOBE_RADIUS as f64).as_vec3().to_array(),
+                a: (window[0] * GLOBE_RADIUS as f64).as_vec3().to_array(),
+                b: (window[1] * GLOBE_RADIUS as f64).as_vec3().to_array(),
                 color,
             });
         }
