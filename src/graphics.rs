@@ -1,7 +1,7 @@
 use std::{borrow::Cow, sync::Arc};
 
 use glam::{DVec3, Vec3};
-use wgpu::{Adapter, BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, Device, DeviceDescriptor, ExperimentalFeatures, Features, FragmentState, Instance, Limits, LoadOp, MemoryHints, Operations, PipelineLayout, PipelineLayoutDescriptor, PowerPreference, Queue, RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, RequestAdapterOptions, ShaderModuleDescriptor, ShaderSource, StoreOp, Surface, SurfaceConfiguration, TextureFormat, TextureView, TextureViewDescriptor, Trace, VertexState, util::DeviceExt};
+use wgpu::util::DeviceExt;
 use winit::{dpi::{PhysicalPosition, PhysicalSize}, event::WindowEvent, event_loop::EventLoopProxy, window::Window};
 
 use crate::{
@@ -51,7 +51,7 @@ fn create_camera(size: PhysicalSize<u32>) -> (OrbitCamera, CameraController, Cam
     (camera, camera_controller, camera_uniform)
 }
 
-fn create_camera_bind_group(device: &Device, camera_uniform: &CameraUniform) -> (BindGroup, BindGroupLayout, Buffer) {
+fn create_camera_bind_group(device: &wgpu::Device, camera_uniform: &CameraUniform) -> (wgpu::BindGroup, wgpu::BindGroupLayout, wgpu::Buffer) {
     let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Camera Buffer"),
         contents: bytemuck::cast_slice(&[*camera_uniform]),
@@ -87,7 +87,7 @@ fn create_camera_bind_group(device: &Device, camera_uniform: &CameraUniform) -> 
 
 }
 
-fn create_light(device: &Device) -> (BindGroup, BindGroupLayout, Buffer, LightUniform) {
+fn create_light(device: &wgpu::Device) -> (wgpu::BindGroup, wgpu::BindGroupLayout, wgpu::Buffer, LightUniform) {
     let light_uniform = LightUniform {
         position: [2.0, 6.0, 4.0, 1.0],
         color: [1.0, 1.0, 1.0, 0.1],
@@ -124,7 +124,7 @@ fn create_light(device: &Device) -> (BindGroup, BindGroupLayout, Buffer, LightUn
     (light_bind_group, light_bind_group_layout, light_buffer, light_uniform)
 }
 
-fn create_texture(device: &Device, queue: &Queue, surface_config: &SurfaceConfiguration) -> (TextureView, BindGroup, BindGroupLayout, Texture) {
+fn create_texture(device: &wgpu::Device, queue: &wgpu::Queue, surface_config: &wgpu::SurfaceConfiguration) -> (wgpu::TextureView, wgpu::BindGroup, wgpu::BindGroupLayout, Texture) {
     // let diffuse_bytes = include_bytes!("assets/test.png");
     let diffuse_texture = Texture::from_bytes(device, queue, /*&[],*/ "grid.png").unwrap();
 
@@ -197,11 +197,11 @@ fn create_texture(device: &Device, queue: &Queue, surface_config: &SurfaceConfig
 // }
 
 pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics>) {
-    let instance = Instance::default();
+    let instance = wgpu::Instance::default();
     let surface = instance.create_surface(Arc::clone(&window)).unwrap();
     let adapter = instance
-        .request_adapter(&RequestAdapterOptions {
-            power_preference: PowerPreference::default(),
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::default(),
             force_fallback_adapter: false,
             compatible_surface: Some(&surface),
             apply_limit_buckets: false, 
@@ -211,20 +211,20 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
 
     // println!("{:?}", adapter.get_info().backend);
     let supported_features = adapter.features();
-    let wanted_features = Features::POLYGON_MODE_LINE;
+    let wanted_features = wgpu::Features::POLYGON_MODE_LINE;
 
     let (device, queue) = adapter
         .request_device(
-            &DeviceDescriptor {
+            &wgpu::DeviceDescriptor {
                 label: None,
                 // Specifies the required features by the device request. Fails if the adapter can't provide them.
-                // required_features: Features::empty(),
+                // required_features: wgpu::Features::empty(),
                 required_features: supported_features & wanted_features,
-                required_limits: Limits::downlevel_webgl2_defaults()
+                required_limits: wgpu::Limits::downlevel_webgl2_defaults()
                     .using_resolution(adapter.limits()),
-                memory_hints: MemoryHints::Performance,
-                trace: Trace::Off,
-                experimental_features: ExperimentalFeatures::disabled(),
+                memory_hints: wgpu::MemoryHints::Performance,
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 default_queue: wgpu::wgt::QueueDescriptor { label: None },
             }
         )
@@ -251,7 +251,7 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
     let (light_bind_group, light_bind_group_layout, light_buffer, light_uniform) = create_light(&device);
 
 
-    let render_pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+    let render_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("Render Pipeline Layout"),
         bind_group_layouts: &[
             Some(&texture_bind_group_layout),
@@ -364,22 +364,22 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
     let _ = proxy.send_event(gfx);
 }
 
-fn create_pipeline(device: &Device, layout: PipelineLayout, swap_chain_format: TextureFormat) -> RenderPipeline {
-    let shader = device.create_shader_module(ShaderModuleDescriptor {
+fn create_pipeline(device: &wgpu::Device, layout: wgpu::PipelineLayout, swap_chain_format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Globe Shader"),
-        source: ShaderSource::Wgsl(Cow::Borrowed(include_str!("shaders/globe.wgsl"))),
+        source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!("shaders/globe.wgsl"))),
     });
 
-    device.create_render_pipeline(&RenderPipelineDescriptor {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("Globe Pipeline"),
         layout: Some(&layout),
-        vertex: VertexState {
+        vertex: wgpu::VertexState {
             module: &shader,
             entry_point: Some("vs_main"),
             buffers: &[],
             compilation_options: Default::default(),
         },
-        fragment: Some(FragmentState {
+        fragment: Some(wgpu::FragmentState {
             module: &shader,
             entry_point: Some("fs_main"),
             targets: &[Some(swap_chain_format.into())],
@@ -409,33 +409,33 @@ fn create_pipeline(device: &Device, layout: PipelineLayout, swap_chain_format: T
 #[derive(Debug)]
 pub struct Graphics {
     window: Arc<Window>,
-    instance: Instance,
+    instance: wgpu::Instance,
     cursor_pos: PhysicalPosition<f32>,
-    surface: Surface<'static>,
-    surface_config: SurfaceConfiguration,
-    adapter: Adapter,
-    device: Device,
-    queue: Queue,
-    render_pipeline: RenderPipeline,
+    surface: wgpu::Surface<'static>,
+    surface_config: wgpu::SurfaceConfiguration,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    render_pipeline: wgpu::RenderPipeline,
     // Triangles
     // vertex_buffer: Buffer,
     // index_buffer: Buffer,
     // num_indices: u32,
     // Texture Stuff
-    multisampled_framebuffer: TextureView,
-    depth_texture_view: TextureView,
+    multisampled_framebuffer: wgpu::TextureView,
+    depth_texture_view: wgpu::TextureView,
     diffuse_texture: Texture,
-    diffuse_bind_group: BindGroup,
+    diffuse_bind_group: wgpu::BindGroup,
     // Camera Stuff
     camera: OrbitCamera,
-    camera_buffer: Buffer,
-    camera_bind_group: BindGroup,
+    camera_buffer: wgpu::Buffer,
+    camera_bind_group: wgpu::BindGroup,
     camera_controller: CameraController,
     camera_uniform: CameraUniform,
     // Lighting Stuff
     light_uniform: LightUniform,
-    light_buffer: Buffer,
-    light_bind_group: BindGroup,
+    light_buffer: wgpu::Buffer,
+    light_bind_group: wgpu::BindGroup,
     // Doc Stuff TODO: refactor out of graphics
     document: Document,
     markers: MarkerRenderer,
@@ -590,11 +590,11 @@ impl Graphics {
             wgpu::CurrentSurfaceTexture::Validation => todo!(),
         };
 
-        let view = frame.texture.create_view(&TextureViewDescriptor::default());
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
 
         let mut encoder = self
             .device
-            .create_command_encoder(&CommandEncoderDescriptor { label: Some("Render Encoder") });
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Render Encoder") });
 
         let rpass_view = if MSAA_SAMPLE_COUNT == 1 {
             &view
@@ -603,22 +603,22 @@ impl Graphics {
         };
 
         {
-            let mut r_pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            let mut r_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Render Pass"),
-                color_attachments: &[Some(RenderPassColorAttachment {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: rpass_view,
                     resolve_target: None,
-                    ops: Operations {
-                        load: LoadOp::Clear(Color { r: 0.1, g: 0.2, b: 0.3, a: 1.0 }),
-                        store: StoreOp::Store,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.1, g: 0.2, b: 0.3, a: 1.0 }),
+                        store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None, // TODO
                 })],
-                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth_texture_view,
-                    depth_ops: Some(Operations {
-                        load: LoadOp::Clear(1.0),
-                        store: StoreOp::Store,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: None,
                 }),
