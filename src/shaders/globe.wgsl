@@ -59,28 +59,28 @@ fn fs_main(in: VsOut) -> FsOut {
 
     let t = c / (-b + sqrt(disc));
 
-    let p = origin + dir * t;
-    let n = normalize(p);
+    let point = origin + dir * t;   // surface intersection point
+    let normal = normalize(point);  // surface normal
 
     // Equirectangular UV mapping
-    let lon = atan2(n.z, -n.x);
-    let lat = asin(clamp(n.y, -1.0, 1.0));
+    let lon = atan2(normal.z, -normal.x);
+    let lat = asin(clamp(normal.y, -1.0, 1.0));
     let uv = vec2<f32>(lon / (2.0 * PI) + 0.5, 0.5 - lat / PI);
 
     let object_color = textureSampleLevel(t_diffuse, s_diffuse, uv, 0.0);
 
     // Blinn-Phong Lighting TODO: probably gonna change to a different lighting system
-    let light_dir = normalize(light.position.xyz - p);
-    let view_dir = normalize(origin - p);
+    let light_dir = normalize(light.position.xyz - point);
+    let view_dir = normalize(origin - point);
     let half_dir = normalize(view_dir + light_dir);
 
     let ambient_color = light.color.xyz * light.color.a;
-    let diffuse_color = light.color.xyz * max(dot(n, light_dir), 0.0);
-    let specular_color = light.color.xyz * pow(max(dot(n, half_dir), 0.0), 32.0);
+    let diffuse_color = light.color.xyz * max(dot(normal, light_dir), 0.0);
+    let specular_color = light.color.xyz * pow(max(dot(normal, half_dir), 0.0), 32.0);
 
     let result = (ambient_color + diffuse_color + specular_color) * object_color.xyz;
 
-    let clip = camera.view_proj * vec4<f32>(p, 1.0);
+    let clip = camera.view_proj * vec4<f32>(point, 1.0);
 
     var out: FsOut;
     out.color = vec4<f32>(result, object_color.a);
