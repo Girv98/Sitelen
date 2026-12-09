@@ -160,8 +160,7 @@ impl MarkerRenderer {
         if instances.is_empty() { return }
         self.count = instances.len() as u32;
 
-        if self.instance_buffer.is_none() || instances.len() > self.capacity
-        {
+        if self.instance_buffer.is_none() || instances.len() > self.capacity {
             self.capacity = (instances.len() * 2).max(64);
             self.instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Marker Instances"),
@@ -178,6 +177,7 @@ impl MarkerRenderer {
     }
 
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, camera_bind_group: &wgpu::BindGroup) {
+        if self.count == 0 { return }
         let Some(buffer) = &self.instance_buffer else { return };
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, camera_bind_group, &[]);
