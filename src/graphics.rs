@@ -309,7 +309,7 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
         MSAA_SAMPLE_COUNT,
         surface_config.width, 
         surface_config.height, 
-        1.5 * window.scale_factor() as f32,
+        3.0 * window.scale_factor() as f32,
     );
     let handle_markers = MarkerRenderer::new(
         &device, 
@@ -318,7 +318,7 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
         MSAA_SAMPLE_COUNT,
         surface_config.width, 
         surface_config.height, 
-        4.0 * window.scale_factor() as f32,
+        6.0 * window.scale_factor() as f32,
     );
 
     let gfx = Graphics {
