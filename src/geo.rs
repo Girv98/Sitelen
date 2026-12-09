@@ -205,21 +205,29 @@ impl Path {
         [a.anchor.0, a.control_out(), b.control_in(), b.anchor.0]
     }
 
+    // Samples one cubic segment including endpoints without allocating
+    fn append_cubic(out: &mut Vec<DVec3>, points: [DVec3; 4], max_step: f64, skip_first: bool) {
+        debug_assert!(max_step > 0.0);
+        let chord_len = GeoPoint::angle(points[0], points[1]) + GeoPoint::angle(points[1], points[2]) + GeoPoint::angle(points[2], points[3]);
+        let sub_count = ((chord_len / max_step).ceil() as usize).max(1);
+
+        let start = usize::from(skip_first);
+        out.extend((start..=sub_count).map(|step| GeoPoint::cubic_point(points, step as f64 / sub_count as f64)));
+    }
+
+    /// Samples one cubic segment including endpoints
+    pub fn sample_cubic(points: [DVec3; 4], max_step: f64) -> Vec<DVec3> {
+        let mut out = Vec::new();
+        Self::append_cubic(&mut out, points, max_step, false);
+        out
+    }
+
     /// Sample points along the path of cubic bezier
     pub fn sample(&self, max_step: f64) -> Vec<DVec3> {
-        debug_assert!(max_step > 0.0);
         let mut out = Vec::with_capacity(1);
 
         for segment in 0..self.segment_count() {
-            let points = self.segment(segment);
-            let chord_len = GeoPoint::angle(points[0], points[1]) + GeoPoint::angle(points[1], points[2]) + GeoPoint::angle(points[2], points[3]);
-            
-            let sub_count = ((chord_len / max_step).ceil() as usize).max(1);
-            out.reserve(sub_count);
-            
-            for step in (if segment == 0 { 0 } else { 1 })..=sub_count {
-                out.push(GeoPoint::cubic_point(points, step as f64 / sub_count as f64));
-            }
+            Self::append_cubic(&mut out, self.segment(segment), max_step, segment > 0);
         }
         if out.is_empty() && let Some(first_node) = self.nodes.first() {
             out.push(first_node.anchor.0);
