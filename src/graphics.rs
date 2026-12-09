@@ -1,12 +1,12 @@
 use std::{borrow::Cow, sync::Arc};
 
-use glam::Vec3;
+use glam::{DVec3, Vec3};
 use wgpu::{Adapter, BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, Device, DeviceDescriptor, ExperimentalFeatures, Features, FragmentState, Instance, Limits, LoadOp, MemoryHints, Operations, PipelineLayout, PipelineLayoutDescriptor, PowerPreference, Queue, RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, RequestAdapterOptions, ShaderModuleDescriptor, ShaderSource, StoreOp, Surface, SurfaceConfiguration, TextureFormat, TextureView, TextureViewDescriptor, Trace, VertexState, util::DeviceExt};
 use winit::{dpi::{PhysicalPosition, PhysicalSize}, event::WindowEvent, event_loop::EventLoopProxy, window::Window};
 
 use crate::{
     camera::{CameraUniform, OrbitCamera, controller::CameraController, orbit::{MAX_ALTITUDE, MIN_ALTITUDE}}, 
-    geo::{self, Document, GLOBE_RADIUS, GeoPoint}, 
+    geo::{self, Document, GLOBE_RADIUS, GeoPoint, NodeKind, Path},
     light::LightUniform, 
     lines::{LineInstance, LineRenderer}, 
     markers::{MarkerInstance, MarkerRenderer}, 
@@ -22,6 +22,15 @@ const MSAA_SAMPLE_COUNT: u32 = 1;
 
 /// Maximum angle between arc samples (0.25 degrees).
 const ARC_STEP: f64 = 0.25 * std::f64::consts::PI / 180.0;
+
+const HANDLE_COLOR: [f32; 3] = [0.55, 0.9, 0.55];
+const DRAG_THRESHOLD_PX: f32 = 4.0;
+
+#[derive(Debug, Clone, Copy)]
+struct DragState {
+    start: PhysicalPosition<f32>,
+    active: bool,
+}
 
 
 fn create_camera(size: PhysicalSize<u32>) -> (OrbitCamera, CameraController, CameraUniform) {
@@ -293,6 +302,25 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
         3.0 * window.scale_factor() as f32,
     );
 
+    let handle_lines = LineRenderer::new(
+        &device, 
+        &camera_bind_group_layout, 
+        surface_config.format, 
+        MSAA_SAMPLE_COUNT,
+        surface_config.width, 
+        surface_config.height, 
+        1.5 * window.scale_factor() as f32,
+    );
+    let handle_markers = MarkerRenderer::new(
+        &device, 
+        &camera_bind_group_layout, 
+        surface_config.format, 
+        MSAA_SAMPLE_COUNT,
+        surface_config.width, 
+        surface_config.height, 
+        4.0 * window.scale_factor() as f32,
+    );
+
     let gfx = Graphics {
         window: window.clone(),
         instance,
@@ -328,6 +356,9 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
         lines,
         preview,
         cursor_inside: false,
+        drag: None,
+        handle_lines,
+        handle_markers,
     };
 
     let _ = proxy.send_event(gfx);
@@ -411,6 +442,10 @@ pub struct Graphics {
     lines: LineRenderer,
     preview: LineRenderer,
     cursor_inside: bool, // Cursor inside window
+    
+    drag: Option<DragState>,
+    handle_lines: LineRenderer,
+    handle_markers: MarkerRenderer,
 }
 
 impl Graphics {
@@ -436,6 +471,8 @@ impl Graphics {
 
         self.lines.resize(&self.queue, self.surface_config.width, self.surface_config.height);
         self.preview.resize(&self.queue, self.surface_config.width, self.surface_config.height);
+        self.handle_lines.resize(&self.queue, self.surface_config.width, self.surface_config.height);
+        self.handle_markers.resize(&self.queue, self.surface_config.width, self.surface_config.height);
         self.markers.resize(&self.queue, self.surface_config.width, self.surface_config.height);
 
         self.camera.aspect = self.surface_config.width as f32 / self.surface_config.height as f32;
@@ -471,6 +508,18 @@ impl Graphics {
     pub fn update_cursor_position(&mut self, pos: PhysicalPosition<f64>) {
         self.cursor_pos = pos.cast();
         self.cursor_inside = true;
+        if let Some(mut drag) = self.drag {
+            let dx = self.cursor_pos.x - drag.start.x;
+            let dy = self.cursor_pos.y - drag.start.y;
+            let threshold = DRAG_THRESHOLD_PX * self.window.scale_factor() as f32;
+            if !drag.active && dx * dx + dy * dy > threshold * threshold {
+                drag.active = true;
+                self.drag = Some(drag);
+            }
+            if drag.active {
+                self.drag_handle();
+            }
+        }
         self.window.request_redraw();
     }
 
@@ -496,10 +545,36 @@ impl Graphics {
         }
     }
 
+    pub fn left_press(&mut self) {
+        if let Some(p) = self.pick_globe() {
+            self.document.add_point(p);
+            self.drag = Some(DragState { start: self.cursor_pos, active: false });
+            self.refresh();
+        }
+    }
+
+    pub fn left_release(&mut self) {
+        self.drag = None;
+        self.refresh();
+    }
+
+    fn dragging_handle(&self) -> bool {
+        self.drag.is_some_and(|d| d.active)
+    }
+
+    fn drag_handle(&mut self) {
+        let Some(cursor) = self.pick_globe() else { return };
+        if let Some(node) = self.document.last_node_mut() {
+            node.kind = NodeKind::Symmetric;
+            node.set_out_handle(GeoPoint::log_map(node.anchor.0, cursor.0));
+        }
+        self.refresh();
+    }
+
     pub fn finish_path(&mut self) {
+        self.drag = None;
         self.document.finish_path();
-        self.rebuild_markers();
-        self.window.request_redraw();
+        self.refresh();
     }
 
     pub fn draw(&mut self) {
@@ -559,12 +634,21 @@ impl Graphics {
 
             self.lines.draw(&mut r_pass, &self.camera_bind_group);
             self.preview.draw(&mut r_pass, &self.camera_bind_group);
+            self.handle_lines.draw(&mut r_pass, &self.camera_bind_group);
+            self.handle_markers.draw(&mut r_pass, &self.camera_bind_group);
             self.markers.draw(&mut r_pass, &self.camera_bind_group);
 
         } // `r_pass` dropped here
 
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
+    }
+
+    fn refresh(&mut self) {
+        self.rebuild_lines();
+        self.rebuild_markers();
+        self.rebuild_handles();
+        self.window.request_redraw();
     }
 
     fn rebuild_markers(&mut self) {
@@ -589,25 +673,36 @@ impl Graphics {
     fn rebuild_lines(&mut self) {
         let mut instances = Vec::new();
         for path in &self.document.paths {
-            for window in path.sample(ARC_STEP).windows(2) {
-                instances.push(LineInstance {
-                    a: (window[0] * GLOBE_RADIUS as f64).as_vec3().to_array(),
-                    b: (window[1] * GLOBE_RADIUS as f64).as_vec3().to_array(),
-                    color: Self::LINE_COLOR,
-                });
-            }
+            Self::push_polyline(&mut instances, &path.sample(ARC_STEP), Self::LINE_COLOR);
         }
         self.lines.set_instances(&self.device, &self.queue, &instances);
     }
 
+    fn rebuild_handles(&mut self) {
+        let mut lines = Vec::new();
+        let mut dots = Vec::new();
+        if let Some(node) = self.document.last_node() {
+            for (h, control) in [(node.in_handle, node.control_in()), (node.out_handle, node.control_out())] {
+                if h.length() < 1e-9 {
+                    continue;
+                }
+                Self::push_arc(&mut lines, &node.anchor, &GeoPoint(control), HANDLE_COLOR);
+                dots.push(MarkerInstance {
+                    position: (control * GLOBE_RADIUS as f64).as_vec3().to_array(),
+                    color: HANDLE_COLOR,
+                });
+            }
+        }
+        self.handle_lines.set_instances(&self.device, &self.queue, &lines);
+        self.handle_markers.set_instances(&self.device, &self.queue, &dots);
+    }
+
     fn rebuild_preview(&mut self) {
         let mut instances = Vec::new();
-        if self.cursor_inside {
-            let last = self.document.last_anchor();
-            if let (Some(last), Some(cursor)) = (last, self.pick_globe()) {
-                if last.angle_to(&cursor) > 1e-9 {
-                    Self::push_arc(&mut instances, &last, &cursor, Self::PREVIEW_COLOR);
-                }
+        if self.cursor_inside && !self.dragging_handle() {
+            if let (Some(node), Some(cursor)) = (self.document.last_node().copied(), self.pick_globe()) {
+                let p = [node.anchor.0, node.control_out(), cursor.0, cursor.0];
+                Self::push_polyline(&mut instances, &Path::sample_cubic(p, ARC_STEP), Self::PREVIEW_COLOR);
             }
         }
         self.preview.set_instances(&self.device, &self.queue, &instances);
@@ -616,9 +711,8 @@ impl Graphics {
     const LINE_COLOR: [f32; 3] = [0.2, 0.8, 1.0];
     const PREVIEW_COLOR: [f32; 3] = [0.75, 0.92, 1.0];
 
-    // NOTE: Will only be used for Line tool previews
-    fn push_arc(out: &mut Vec<LineInstance>, a: &GeoPoint, b: &GeoPoint, color: [f32; 3]) {
-        let samples = a.arc(b, ARC_STEP);
+
+    fn push_polyline(out: &mut Vec<LineInstance>, samples: &[DVec3], color: [f32; 3]) {
         for window in samples.windows(2) {
             out.push(LineInstance {
                 a: (window[0] * GLOBE_RADIUS as f64).as_vec3().to_array(),
@@ -626,6 +720,11 @@ impl Graphics {
                 color,
             });
         }
+    }
+
+    fn push_arc(out: &mut Vec<LineInstance>, a: &GeoPoint, b: &GeoPoint, color: [f32; 3]) {
+        let samples = a.arc(b, ARC_STEP);
+        Self::push_polyline(out, &samples, color);
     }
 
     pub fn cursor_left(&mut self) {

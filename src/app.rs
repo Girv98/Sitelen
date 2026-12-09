@@ -57,9 +57,14 @@ impl App {
         }
     }
 
-    fn left_click(&mut self) {
+    fn left_press(&mut self) {
         if let State::Ready(gfx) = &mut self.state {
-            gfx.left_click();
+            gfx.left_press();
+        }
+    }
+    fn left_release(&mut self) {
+        if let State::Ready(gfx) = &mut self.state {
+            gfx.left_release();
         }
     }
 
@@ -121,9 +126,10 @@ impl ApplicationHandler<Graphics> for App {
                     gfx.finish_path();
                 }
             }
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
-                self.left_click();
-            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
+                ElementState::Pressed => self.left_press(),
+                ElementState::Released => self.left_release(),
+            },
             WindowEvent::CursorLeft { .. } => self.cursor_left(),
             _ => {}
         }

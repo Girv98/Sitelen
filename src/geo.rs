@@ -277,6 +277,14 @@ impl Document {
     pub fn last_anchor(&self) -> Option<GeoPoint> {
         self.paths.last().and_then(|point| point.nodes.last()).map(|node| node.anchor)
     }
+
+    pub fn last_node(&self) -> Option<&Node> {
+        self.paths.last().and_then(|p| p.nodes.last())
+    }
+
+    pub fn last_node_mut(&mut self) -> Option<&mut Node> {
+        self.paths.last_mut().and_then(|p| p.nodes.last_mut())
+    }
 }
 
 
