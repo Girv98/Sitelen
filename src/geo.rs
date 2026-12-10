@@ -100,8 +100,7 @@ impl GeoPoint {
     }
 
     /// Slerp from `self` to `other` using the precalculated angle between them
-    pub fn slerp_with_angle(&self, other: &Self, theta: f64, t: f64) -> DVec3 {
-        let theta_sin = theta.sin();
+    pub fn slerp_with_angle(&self, other: &Self, theta: f64, theta_sin: f64, t: f64) -> DVec3 {
         if theta_sin.abs() < TOLERANCE { return self.0 }
         (self.0 * ((1.0 - t) * theta).sin() + other.0 * (t * theta).sin()) / theta_sin
     }
@@ -109,8 +108,9 @@ impl GeoPoint {
     /// Points along the arc from `self` to `other` including endpoints
     pub fn arc(&self, other: &Self, max_step: f64) -> Vec<DVec3> {
         let angle_to = self.angle_to(other);
+        let angle_sin = angle_to.sin();
         let num_steps = ((angle_to / max_step).ceil() as usize).max(1);
-        (0..=num_steps).map(|i| self.slerp_with_angle(other, angle_to, i as f64 / num_steps as f64)).collect()
+        (0..=num_steps).map(|i| self.slerp_with_angle(other, angle_to, angle_sin, i as f64 / num_steps as f64)).collect()
     }
 }
 
