@@ -64,8 +64,6 @@ impl GeoPoint {
     }
 
     /// Exponential Map. Walk `tangent` from `anchor` along great circle. 
-    /// 
-    /// NOTE: `tangent` must be perpendicular to `anchor`.
     pub fn exp_map(anchor: DVec3, tangent: DVec3) -> DVec3 {
         debug_assert!(anchor.is_normalized(), "anchor must be normalised");
         debug_assert!(anchor.dot(tangent).abs() < TOLERANCE, "tangent must be perpendicular");
@@ -92,27 +90,27 @@ impl GeoPoint {
     }
 
     /// Angle between `self` and `other` in radians
-    pub fn angle_to(&self, other: &GeoPoint) -> f64 {
+    pub fn angle_to(&self, other: &Self) -> f64 {
         Self::angle(self.0, other.0)
     }
 
     /// Simple slerp from `self` to `other` along the great circle
-    pub fn slerp(&self, other: &GeoPoint, t: f64) -> DVec3 {
+    pub fn slerp(&self, other: &Self, t: f64) -> DVec3 {
         Self::slerp_vectors(self.0, other.0, t)
     }
 
     /// Slerp from `self` to `other` using the precalculated angle between them
-    pub fn slerp_with_angle(&self, theta: f64, other: &GeoPoint, t: f64) -> DVec3 {
+    pub fn slerp_with_angle(&self, other: &Self, theta: f64, t: f64) -> DVec3 {
         let theta_sin = theta.sin();
         if theta_sin.abs() < TOLERANCE { return self.0 }
         (self.0 * ((1.0 - t) * theta).sin() + other.0 * (t * theta).sin()) / theta_sin
     }
 
     /// Points along the arc from `self` to `other` including endpoints
-    pub fn arc(&self, other: &GeoPoint, max_step: f64) -> Vec<DVec3> {
+    pub fn arc(&self, other: &Self, max_step: f64) -> Vec<DVec3> {
         let angle_to = self.angle_to(other);
         let num_steps = ((angle_to / max_step).ceil() as usize).max(1);
-        (0..=num_steps).map(|i| self.slerp_with_angle(angle_to, other, i as f64 / num_steps as f64)).collect()
+        (0..=num_steps).map(|i| self.slerp_with_angle(other, angle_to, i as f64 / num_steps as f64)).collect()
     }
 }
 
