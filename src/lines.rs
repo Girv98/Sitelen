@@ -41,13 +41,8 @@ pub struct LineRenderer {
 
 impl LineRenderer {
     pub fn new(
-        device: &wgpu::Device,
-        camera_layout: &wgpu::BindGroupLayout,
-        format: wgpu::TextureFormat,
-        sample_count: u32,
-        width: u32,
-        height: u32,
-        width_px: f32,
+        device: &wgpu::Device, camera_layout: &wgpu::BindGroupLayout, format: wgpu::TextureFormat,
+        sample_count: u32, width: u32, height: u32, width_px: f32
     ) -> Self {
         let params = LineParams {
             viewport: [width as f32, height as f32],
