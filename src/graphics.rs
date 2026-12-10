@@ -699,11 +699,9 @@ impl Graphics {
 
     fn rebuild_preview(&mut self) {
         let mut instances = Vec::new();
-        if self.cursor_inside && !self.dragging_handle() {
-            if let (Some(node), Some(cursor)) = (self.document.last_node().copied(), self.pick_globe()) {
-                let p = [node.anchor.0, node.control_out(), cursor.0, cursor.0];
-                Self::push_polyline(&mut instances, &Path::sample_cubic(p, ARC_STEP), Self::PREVIEW_COLOR);
-            }
+        if self.cursor_inside && !self.dragging_handle() && let (Some(node), Some(cursor)) = (self.document.last_node().copied(), self.pick_globe()) {
+            let points = [node.anchor.0, node.control_out(), cursor.0, cursor.0];
+            Self::push_polyline(&mut instances, &Path::sample_cubic(points, ARC_STEP), Self::PREVIEW_COLOR);
         }
         self.preview.set_instances(&self.device, &self.queue, &instances);
     }
