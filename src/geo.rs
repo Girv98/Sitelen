@@ -2,7 +2,8 @@ use glam::{DVec3, Vec3};
 
 pub const GLOBE_RADIUS: f32 = 10.0;
 
-const TOLERANCE: f64 = 1e-12; // Use Epsilon
+const TOLERANCE: f64 = 1e-12; // TODO: Smaller?
+const TOLERANCE_SQ: f64 = TOLERANCE * TOLERANCE;
 
 /// A point on the globe canvas
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -46,7 +47,7 @@ impl GeoPoint {
     }
 
     /// Slerp between two vectors
-    pub fn slerp_vectors(a: DVec3, b: DVec3, t: f64) -> DVec3 {
+    pub fn slerp(a: DVec3, b: DVec3, t: f64) -> DVec3 {
         let theta = Self::angle(a, b);
         let theta_sin = theta.sin();
         if theta_sin.abs() < TOLERANCE { return a }
@@ -55,12 +56,12 @@ impl GeoPoint {
 
     /// de Casteljau Cubic Bezier
     pub fn cubic_point(p: [DVec3; 4], t: f64) -> DVec3 {
-        let q0 = Self::slerp_vectors(p[0], p[1], t);
-        let q1 = Self::slerp_vectors(p[1], p[2], t);
-        let q2 = Self::slerp_vectors(p[2], p[3], t);
-        let r0 = Self::slerp_vectors(q0, q1, t);
-        let r1 = Self::slerp_vectors(q1, q2, t);
-        Self::slerp_vectors(r0, r1, t)
+        let q0 = Self::slerp(p[0], p[1], t);
+        let q1 = Self::slerp(p[1], p[2], t);
+        let q2 = Self::slerp(p[2], p[3], t);
+        let r0 = Self::slerp(q0, q1, t);
+        let r1 = Self::slerp(q1, q2, t);
+        Self::slerp(r0, r1, t)
     }
 
     /// Exponential Map. Walk `tangent` from `anchor` along great circle. 
@@ -95,8 +96,8 @@ impl GeoPoint {
     }
 
     /// Simple slerp from `self` to `other` along the great circle
-    pub fn slerp(&self, other: &Self, t: f64) -> DVec3 {
-        Self::slerp_vectors(self.0, other.0, t)
+    pub fn slerp_to(&self, other: &Self, t: f64) -> DVec3 {
+        Self::slerp(self.0, other.0, t)
     }
 
     /// Slerp from `self` to `other` using the precalculated angle between them
@@ -123,7 +124,7 @@ pub struct Ray {
 /// Returns nearest hit in front of the ray origin.
 pub fn ray_sphere(ray: &Ray, radius: f32) -> Option<DVec3> {
     let ray_origin = ray.origin.as_dvec3();
-    let ray_dir = ray.dir.as_dvec3();
+    let ray_dir = ray.dir.as_dvec3().normalize();
     let radius = radius as f64;
 
     let b = ray_origin.dot(ray_dir);
@@ -172,7 +173,7 @@ impl Node {
             NodeKind::Corner => {}
             NodeKind::Symmetric => self.out_handle = -self.in_handle,
             NodeKind::Smooth => {
-                if self.in_handle.length() > TOLERANCE {
+                if self.in_handle.length_squared() > TOLERANCE_SQ {
                     self.out_handle = -self.in_handle.normalize() * self.out_handle.length();
                 }
             }
@@ -185,7 +186,7 @@ impl Node {
             NodeKind::Corner => {}
             NodeKind::Symmetric => self.in_handle = -self.out_handle,
             NodeKind::Smooth => {
-                if self.out_handle.length() > TOLERANCE {
+                if self.out_handle.length_squared() > TOLERANCE_SQ {
                     self.in_handle = -self.out_handle.normalize() * self.in_handle.length();
                 }
             }
@@ -339,6 +340,6 @@ mod tests {
         let a = GeoPoint::from_lat_lon(0.2, 0.3);
         let b = GeoPoint::from_lat_lon(-0.4, 1.9);
         let mid = GeoPoint::cubic_point([a.0, a.0, b.0, b.0], 0.5);
-        assert!(mid.distance(GeoPoint::slerp_vectors(a.0, b.0, 0.5)) < TOLERANCE);
+        assert!(mid.distance(GeoPoint::slerp(a.0, b.0, 0.5)) < TOLERANCE);
     }
 }
