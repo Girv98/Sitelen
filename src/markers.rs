@@ -157,8 +157,8 @@ impl MarkerRenderer {
     }
 
     pub fn set_instances(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, instances: &[MarkerInstance]) {
-        if instances.is_empty() { return }
         self.count = instances.len() as u32;
+        if instances.is_empty() { return }
 
         if self.instance_buffer.is_none() || instances.len() > self.capacity {
             self.capacity = (instances.len() * 2).max(64);
@@ -174,6 +174,10 @@ impl MarkerRenderer {
             0,
             bytemuck::cast_slice(instances),
         );
+    }
+
+    pub fn count(&self) -> u32 {
+        self.count
     }
 
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, camera_bind_group: &wgpu::BindGroup) {
