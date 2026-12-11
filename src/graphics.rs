@@ -5,8 +5,8 @@ use wgpu::util::DeviceExt;
 use winit::{dpi::{PhysicalPosition, PhysicalSize}, event::WindowEvent, event_loop::EventLoopProxy, window::Window};
 
 use crate::{
-    camera::{CameraUniform, OrbitCamera, controller::CameraController, orbit::{MAX_ALTITUDE, MIN_ALTITUDE}}, 
-    geo::{self, Document, GLOBE_RADIUS, GeoPoint, NodeKind, Path},
+    camera::{Camera, CameraUniform, OrbitCamera, controller::CameraController, orbit::{MAX_ALTITUDE, MIN_ALTITUDE}}, 
+    geo::{self, Document, GLOBE_RADIUS, GeoPoint, Node, NodeKind, Path},
     light::LightUniform, 
     lines::{LineInstance, LineRenderer}, 
     markers::{MarkerInstance, MarkerRenderer}, 
@@ -25,6 +25,7 @@ const ARC_STEP: f64 = 0.25 * std::f64::consts::PI / 180.0;
 
 const HANDLE_COLOR: [f32; 3] = [0.55, 0.9, 0.55];
 const DRAG_THRESHOLD_PX: f32 = 4.0;
+const HIT_RADIUS_PX: f32 = 10.0;
 
 #[derive(Debug, Clone, Copy)]
 struct DragState {
@@ -488,7 +489,7 @@ pub struct Graphics {
 
     tool: Tool,
     selection: Option<Selection>,
-    edit: Option<EditDrag>,
+    edit: Option<DragEditKind>,
     alt_down: bool,
 }
 
@@ -567,6 +568,14 @@ impl Graphics {
         self.window.request_redraw();
     }
 
+    fn node(&self, sel: Selection) -> Option<&Node> {
+        self.document.paths.get(sel.path_index)?.nodes.get(sel.node_index)
+    }
+
+    fn node_mut(&mut self, sel: Selection) -> Option<&mut Node> {
+        self.document.paths.get_mut(sel.path_index)?.nodes.get_mut(sel.node_index)
+    }
+
     /// Returns the globe point under the cursor, if any.
     pub fn pick_globe(&self) -> Option<GeoPoint> {
         let ray = self.camera.ray_from_pixel(
@@ -599,6 +608,7 @@ impl Graphics {
 
     pub fn left_release(&mut self) {
         self.drag = None;
+        self.edit = None;
         self.refresh();
     }
 
@@ -692,25 +702,44 @@ impl Graphics {
         self.rebuild_lines();
         self.rebuild_markers();
         self.rebuild_handles();
+        self.rebuild_preview();
         self.window.request_redraw();
     }
 
+    fn highlighted(&self) -> Option<Selection> {
+        match self.tool {
+            Tool::Select => self.selection,
+            Tool::Pen => {
+                let path_index = self.document.paths.len().checked_sub(1)?;
+                let node_index = self.document.paths[path_index].nodes.len().checked_sub(1)?;
+                Some(Selection { path_index, node_index })
+            }
+        }
+    }
+
+    fn handle_node(&self) -> Option<Node> {
+        match self.tool {
+            Tool::Select => self.selection.and_then(|s| self.node(s).copied()),
+            Tool::Pen => self.document.last_node().copied(),
+        }
+    }
+
     fn rebuild_markers(&mut self) {
-        let last_path_i = self.document.paths.len().saturating_sub(1);
-        let instances: Vec<MarkerInstance> = self.document.paths.iter()
-            .enumerate().flat_map(|(path_i, path)| {
-                let last_node_i = path.nodes.len().saturating_sub(1);
-                path.nodes.iter().enumerate().map(move |(node_i, node)| MarkerInstance {
+        let highlighted = self.highlighted();
+        let mut instances = Vec::new();
+        for (path_index, path) in self.document.paths.iter().enumerate() {
+            for (node_index, node) in path.nodes.iter().enumerate() {
+                instances.push(MarkerInstance {
                     position: node.anchor.as_world(geo::GLOBE_RADIUS).to_array(),
-                    // NOTE: Highlight newest point, will probably get rid of this
-                    color: if path_i == last_path_i && node_i == last_node_i {
+                    // TODO: Change colour based on fill colour
+                    color: if highlighted == Some(Selection { path_index, node_index }) { 
                         [1.0, 0.55, 0.1]
                     } else {
                         [1.0, 1.0, 1.0]
                     },
-                })
-            })
-            .collect();
+                });
+            }
+        }
         self.markers.set_instances(&self.device, &self.queue, &instances);
     }
 
@@ -725,11 +754,9 @@ impl Graphics {
     fn rebuild_handles(&mut self) {
         let mut lines = Vec::new();
         let mut dots = Vec::new();
-        if let Some(node) = self.document.last_node() {
+        if let Some(node) = self.handle_node() {
             for (h, control) in [(node.in_handle, node.control_in()), (node.out_handle, node.control_out())] {
-                if h.length() < 1e-9 {
-                    continue;
-                }
+                if h.length() < 1e-9 { continue }
                 Self::push_arc(&mut lines, &node.anchor, &GeoPoint(control), HANDLE_COLOR);
                 dots.push(MarkerInstance {
                     position: (control * GLOBE_RADIUS as f64).as_vec3().to_array(),
@@ -743,7 +770,7 @@ impl Graphics {
 
     fn rebuild_preview(&mut self) {
         let mut instances = Vec::new();
-        if self.cursor_inside && !self.dragging_handle() && let (Some(node), Some(cursor)) = (self.document.last_node().copied(), self.pick_globe()) {
+        if self.tool == Tool::Pen && self.cursor_inside && !self.dragging_handle() && let (Some(node), Some(cursor)) = (self.document.last_node().copied(), self.pick_globe()) {
             let points = [node.anchor.0, node.control_out(), cursor.0, cursor.0];
             Self::push_polyline(&mut instances, &Path::sample_cubic(points, ARC_STEP), Self::PREVIEW_COLOR);
         }
