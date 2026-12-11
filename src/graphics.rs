@@ -35,7 +35,7 @@ const ARC_STEP: f64 = 0.25 * std::f64::consts::PI / 180.0;
 const LINE_COLOUR: [f32; 3] = [0.2, 0.8, 1.0];
 const PREVIEW_COLOUR: [f32; 3] = [0.75, 0.92, 1.0];
 const HANDLE_COLOUR: [f32; 3] = [0.55, 0.9, 0.55];
-const FILL_COLOUR: [f32; 3] = [0.3, 1.0, 0.4];
+const HIGHLIGHT_CLOSE_COLOUR: [f32; 3] = [0.3, 1.0, 0.4];
 
 const DRAG_THRESHOLD_PX: f32 = 4.0;
 const HIT_RADIUS_PX: f32 = 10.0;
@@ -412,6 +412,7 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
         selection: None,
         edit: None,
         alt_down: false,
+        hover_close: false,
     };
 
     let _ = proxy.send_event(gfx);
@@ -504,6 +505,7 @@ pub struct Graphics {
     selection: Option<Selection>,
     edit: Option<DragEditKind>,
     alt_down: bool,
+    hover_close: bool,
 }
 
 impl Graphics {
@@ -560,6 +562,11 @@ impl Graphics {
             bytemuck::cast_slice(&[self.light_uniform]),
         );
 
+        let hover = self.closing_target();
+        if hover != self.hover_close {
+            self.hover_close = hover;
+            self.rebuild_markers();
+        }
         self.rebuild_preview();
     }
 
@@ -617,14 +624,14 @@ impl Graphics {
 
     /// Gets the closest valid target within 10px to the cursor 
     fn get_nearest<I: IntoIterator<Item=(DVec3, HitKind)>>(&self, candidates: I) -> Option<HitKind> {
-        let cursor = Vec2::new(self.cursor_pos.x, self.cursor_pos.y);
-        let radius = HIT_RADIUS_PX * self.window.scale_factor() as f32;
+        let cursor = self.cursor_pos();
+        let radius = self.hit_radius();
 
         candidates.into_iter()
-                .filter_map(|(point, hit)| self.to_screen(point).map(|s| (s.distance(cursor), hit)))
-                .filter(|(dist, _)| *dist <= radius)
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .map(|(_, hit)| hit)
+            .filter_map(|(point, hit)| self.to_screen(point).map(|s| (s.distance(cursor), hit)))
+            .filter(|(dist, _)| *dist <= radius)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, hit)| hit)
     }
 
     fn test_for_hit(&self) -> Option<HitKind> {
@@ -742,7 +749,9 @@ impl Graphics {
     pub fn left_press(&mut self) {
         match self.tool {
             Tool::Select => self.select_press(),
-            Tool::Pen => if let Some(p) = self.pick_globe() {
+            Tool::Pen => if self.closing_target() {
+                self.close_path();
+            } else if let Some(p) = self.pick_globe() {
                 self.document.add_point(p);
                 self.drag = Some(DragState { start: self.cursor_pos, active: false });
                 self.refresh();
@@ -870,13 +879,18 @@ impl Graphics {
 
     fn rebuild_markers(&mut self) {
         let highlighted = self.highlighted();
+        let last_path = self.document.paths.len().saturating_sub(1);
+
         let mut instances = Vec::new();
         for (path_index, path) in self.document.paths.iter().enumerate() {
             for (node_index, node) in path.nodes.iter().enumerate() {
+
                 instances.push(MarkerInstance {
                     position: node.anchor.as_world(GLOBE_RADIUS).to_array(),
                     // TODO: Change colour based on fill colour
-                    colour: if highlighted == Some(Selection { path_index, node_index }) { 
+                    colour: if self.hover_close && path_index == last_path && node_index == 0 {
+                        HIGHLIGHT_CLOSE_COLOUR
+                    } else if highlighted == Some(Selection { path_index, node_index }) { 
                         [1.0, 0.55, 0.1]
                     } else {
                         [1.0, 1.0, 1.0]
@@ -915,7 +929,16 @@ impl Graphics {
     fn rebuild_preview(&mut self) {
         let mut instances = Vec::new();
         if self.tool == Tool::Pen && self.cursor_inside && !self.dragging_handle() && let (Some(node), Some(cursor)) = (self.document.last_node().copied(), self.pick_globe()) {
-            let points = [node.anchor.0, node.control_out(), cursor.0, cursor.0];
+            let first_node = match self.hover_close {
+                true => self.document.paths.last().and_then(|path: &Path| path.nodes.first()).copied(),
+                false => None,
+            };
+
+            let points = match first_node {
+                Some(f) => [node.anchor.0, node.control_out(), f.control_in(), f.anchor.0],
+                None => [node.anchor.0, node.control_out(), cursor.0, cursor.0],
+            };
+            
             Self::push_polyline(&mut instances, &Path::sample_cubic(points, ARC_STEP), PREVIEW_COLOUR);
         }
         self.preview.set_instances(&self.device, &self.queue, &instances);
@@ -943,5 +966,34 @@ impl Graphics {
 
     pub fn process_camera_event(&mut self,  event: &WindowEvent) {
         self.camera_controller.process_events(event, &self.window, &mut self.camera);
+    }
+
+    /// Check if pen is hovering over first node in the path and is closeable
+    fn closing_target(&self) -> bool {
+        if self.tool != Tool::Pen || !self.cursor_inside { return false }
+
+        let Some(path) = self.document.paths.last() else { return false };
+
+        if path.closed || path.nodes.len() < 3 { return false }
+
+        self.to_screen(path.nodes[0].anchor.0).is_some_and(|s| s.distance(self.cursor_pos()) <= self.hit_radius())
+    }
+
+    fn close_path(&mut self) {
+        if let Some(path) = self.document.paths.last_mut() {
+            path.closed = true;
+        }
+        self.drag = None;
+        self.hover_close = false;
+        self.document.finish_path();
+        self.refresh();
+    }
+
+    pub fn cursor_pos(&self) -> Vec2 {
+        Vec2::new(self.cursor_pos.x, self.cursor_pos.y)
+    }
+
+    pub fn hit_radius(&self) -> f32 {
+        HIT_RADIUS_PX * self.window.scale_factor() as f32
     }
 }
