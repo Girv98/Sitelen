@@ -7,7 +7,7 @@ use wgpu::util::DeviceExt;
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct MarkerInstance {
     pub position: [f32; 3],
-    pub color: [f32; 3],
+    pub colour: [f32; 3],
 }
 
 impl MarkerInstance {

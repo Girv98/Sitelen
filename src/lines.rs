@@ -5,7 +5,7 @@ use wgpu::util::DeviceExt;
 pub struct LineInstance {
     pub a: [f32; 3],
     pub b: [f32; 3],
-    pub color: [f32; 3],
+    pub colour: [f32; 3],
 }
 
 impl LineInstance {

@@ -31,7 +31,12 @@ const MSAA_SAMPLE_COUNT: u32 = 1;
 /// Maximum angle between arc samples (0.25 degrees).
 const ARC_STEP: f64 = 0.25 * std::f64::consts::PI / 180.0;
 
-const HANDLE_COLOR: [f32; 3] = [0.55, 0.9, 0.55];
+// TODO: User colour pick
+const LINE_COLOUR: [f32; 3] = [0.2, 0.8, 1.0];
+const PREVIEW_COLOUR: [f32; 3] = [0.75, 0.92, 1.0];
+const HANDLE_COLOUR: [f32; 3] = [0.55, 0.9, 0.55];
+const FILL_COLOUR: [f32; 3] = [0.3, 1.0, 0.4];
+
 const DRAG_THRESHOLD_PX: f32 = 4.0;
 const HIT_RADIUS_PX: f32 = 10.0;
 
@@ -132,7 +137,7 @@ fn create_camera_bind_group(device: &wgpu::Device, camera_uniform: &CameraUnifor
 fn create_light(device: &wgpu::Device) -> (wgpu::BindGroup, wgpu::BindGroupLayout, wgpu::Buffer, LightUniform) {
     let light_uniform = LightUniform {
         position: [2.0, 6.0, 4.0, 1.0],
-        color: [1.0, 1.0, 1.0, 0.1],
+        colour: [1.0, 1.0, 1.0, 0.1],
     };
     let light_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Light VB"),
@@ -871,7 +876,7 @@ impl Graphics {
                 instances.push(MarkerInstance {
                     position: node.anchor.as_world(GLOBE_RADIUS).to_array(),
                     // TODO: Change colour based on fill colour
-                    color: if highlighted == Some(Selection { path_index, node_index }) { 
+                    colour: if highlighted == Some(Selection { path_index, node_index }) { 
                         [1.0, 0.55, 0.1]
                     } else {
                         [1.0, 1.0, 1.0]
@@ -885,7 +890,7 @@ impl Graphics {
     fn rebuild_lines(&mut self) {
         let mut instances = Vec::new();
         for path in &self.document.paths {
-            Self::push_polyline(&mut instances, &path.sample(ARC_STEP), Self::LINE_COLOR);
+            Self::push_polyline(&mut instances, &path.sample(ARC_STEP), LINE_COLOUR);
         }
         self.lines.set_instances(&self.device, &self.queue, &instances);
     }
@@ -896,10 +901,10 @@ impl Graphics {
         if let Some(node) = self.handle_node() {
             for (h, control) in [(node.in_handle, node.control_in()), (node.out_handle, node.control_out())] {
                 if h.length() < 1e-9 { continue }
-                Self::push_arc(&mut lines, &node.anchor, &GeoPoint(control), HANDLE_COLOR);
+                Self::push_arc(&mut lines, &node.anchor, &GeoPoint(control), HANDLE_COLOUR);
                 dots.push(MarkerInstance {
                     position: (control * GLOBE_RADIUS as f64).as_vec3().to_array(),
-                    color: HANDLE_COLOR,
+                    colour: HANDLE_COLOUR,
                 });
             }
         }
@@ -911,28 +916,24 @@ impl Graphics {
         let mut instances = Vec::new();
         if self.tool == Tool::Pen && self.cursor_inside && !self.dragging_handle() && let (Some(node), Some(cursor)) = (self.document.last_node().copied(), self.pick_globe()) {
             let points = [node.anchor.0, node.control_out(), cursor.0, cursor.0];
-            Self::push_polyline(&mut instances, &Path::sample_cubic(points, ARC_STEP), Self::PREVIEW_COLOR);
+            Self::push_polyline(&mut instances, &Path::sample_cubic(points, ARC_STEP), PREVIEW_COLOUR);
         }
         self.preview.set_instances(&self.device, &self.queue, &instances);
     }
 
-    const LINE_COLOR: [f32; 3] = [0.2, 0.8, 1.0];
-    const PREVIEW_COLOR: [f32; 3] = [0.75, 0.92, 1.0];
-
-
-    fn push_polyline(out: &mut Vec<LineInstance>, samples: &[DVec3], color: [f32; 3]) {
+    fn push_polyline(out: &mut Vec<LineInstance>, samples: &[DVec3], colour: [f32; 3]) {
         for window in samples.windows(2) {
             out.push(LineInstance {
                 a: (window[0] * GLOBE_RADIUS as f64).as_vec3().to_array(),
                 b: (window[1] * GLOBE_RADIUS as f64).as_vec3().to_array(),
-                color,
+                colour,
             });
         }
     }
 
-    fn push_arc(out: &mut Vec<LineInstance>, a: &GeoPoint, b: &GeoPoint, color: [f32; 3]) {
+    fn push_arc(out: &mut Vec<LineInstance>, a: &GeoPoint, b: &GeoPoint, colour: [f32; 3]) {
         let samples = a.arc(b, ARC_STEP);
-        Self::push_polyline(out, &samples, color);
+        Self::push_polyline(out, &samples, colour);
     }
 
     pub fn cursor_left(&mut self) {
