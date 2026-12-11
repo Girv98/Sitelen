@@ -1,8 +1,16 @@
 use std::{borrow::Cow, sync::Arc};
 
-use glam::{DVec3, Vec3};
+// NOTE: This file is a *bit* more than graphics at this point
+// TODO: factor out document stuff
+
+use glam::{DQuat, DVec3, Vec2, Vec3};
 use wgpu::util::DeviceExt;
-use winit::{dpi::{PhysicalPosition, PhysicalSize}, event::WindowEvent, event_loop::EventLoopProxy, window::Window};
+use winit::{
+    dpi::{PhysicalPosition, PhysicalSize}, 
+    event::WindowEvent, 
+    event_loop::EventLoopProxy, 
+    keyboard::KeyCode, window::Window
+};
 
 use crate::{
     camera::{Camera, CameraUniform, OrbitCamera, controller::CameraController, orbit::{MAX_ALTITUDE, MIN_ALTITUDE}}, 
@@ -553,7 +561,9 @@ impl Graphics {
     pub fn update_cursor_position(&mut self, pos: PhysicalPosition<f64>) {
         self.cursor_pos = pos.cast();
         self.cursor_inside = true;
-        if let Some(mut drag) = self.drag {
+        if self.edit.is_some() {
+            self.edit_drag();
+        } else if let Some(mut drag) = self.drag {
             let dx = self.cursor_pos.x - drag.start.x;
             let dy = self.cursor_pos.y - drag.start.y;
             let threshold = DRAG_THRESHOLD_PX * self.window.scale_factor() as f32;
@@ -584,25 +594,154 @@ impl Graphics {
             self.surface_config.width as f32,
             self.surface_config.height as f32,
         );
-        geo::ray_sphere(&ray, geo::GLOBE_RADIUS).map(GeoPoint::from_surface_point)
+        geo::ray_sphere(&ray, GLOBE_RADIUS).map(GeoPoint::from_surface_point)
     }
 
-    pub fn left_click(&mut self) {
-        if let Some(p) = self.pick_globe() {
-            let (lat, lon) = p.lat_lon_degrees();
-            log::debug!("added point lat {lat:.2}, lon {lon:.2}");
-            self.document.add_point(p);
-            self.rebuild_lines();
-            self.rebuild_markers();
-            self.window.request_redraw();
+    /// Gets 2d screen coordinate of 3d world position
+    fn to_screen(&self, point: DVec3) -> Option<Vec2> {
+        if point.dot(self.camera.eye.as_dvec3()) <= GLOBE_RADIUS as f64 { return None }
+        
+        let clip = self.camera.build_view_projection_matrix().as_dmat4() * (point * GLOBE_RADIUS as f64).extend(1.0);
+        if clip.w <= 0.0 { return None }
+
+        Some(Vec2::new(
+            ((clip.x / clip.w * 0.5 + 0.5) * self.surface_config.width  as f64) as f32,
+            ((0.5 - clip.y / clip.w * 0.5) * self.surface_config.height as f64) as f32,
+        ))
+    }
+
+    /// Gets the closest valid target within 10px to the cursor 
+    fn get_nearest<I: IntoIterator<Item=(DVec3, HitKind)>>(&self, candidates: I) -> Option<HitKind> {
+        let cursor = Vec2::new(self.cursor_pos.x, self.cursor_pos.y);
+        let radius = HIT_RADIUS_PX * self.window.scale_factor() as f32;
+
+        candidates.into_iter()
+                .filter_map(|(point, hit)| self.to_screen(point).map(|s| (s.distance(cursor), hit)))
+                .filter(|(dist, _)| *dist <= radius)
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, hit)| hit)
+    }
+
+    fn test_for_hit(&self) -> Option<HitKind> {
+        // Check for active handles first 
+        if let Some(sel) = self.selection && let Some(node) = self.node(sel) {
+            let handles = [
+                (node.in_handle.length()  > 1e-9).then(|| (node.control_in(),  HitKind::InHandle(sel))),
+                (node.out_handle.length() > 1e-9).then(|| (node.control_out(), HitKind::OutHandle(sel))),
+            ].into_iter().flatten();
+
+            if let Some(hit) = self.get_nearest(handles) { return Some(hit) }
+        }
+        // else get anchors
+        let anchors = self.document.paths.iter().enumerate().flat_map(|(path_index, path)| {
+            path.nodes.iter().enumerate().map(move |(node_index, node)| {
+                (node.anchor.0, HitKind::Anchor(Selection { path_index, node_index }))
+            })
+        });
+
+        self.get_nearest(anchors)
+    }
+
+    fn select_press(&mut self) {
+        self.edit = None;
+        match self.test_for_hit() {
+            Some(HitKind::Anchor(sel)) => {
+                self.selection = Some(sel);
+                // Allows converting Corner Nodes to Symmetric 
+                // TODO: This isn't how inkscape handles this
+                if self.alt_down {
+                    if let Some(node) = self.node_mut(sel) {
+                        node.kind = NodeKind::Symmetric;
+                        node.in_handle = DVec3::ZERO;
+                        node.out_handle = DVec3::ZERO;
+                    }
+                    self.edit = Some(DragEditKind::HandleOut(sel));
+                } else if let Some(node) = self.node(sel) {
+                    let grab = self.pick_globe().map_or(node.anchor.0, |g| g.0);
+                    self.edit = Some(DragEditKind::Anchor { sel, start: *node, grab });
+                }
+            }
+            Some(HitKind::InHandle(sel))  => self.edit = Some(DragEditKind::HandleIn(sel)),
+            Some(HitKind::OutHandle(sel)) => self.edit = Some(DragEditKind::HandleOut(sel)),
+            None => self.selection = None,
+        }
+        self.refresh();
+    }
+
+    fn edit_drag(&mut self) {
+        let Some(edit) = self.edit else { return };
+        let Some(cursor) = self.pick_globe() else { return };
+        match edit {
+            DragEditKind::Anchor { sel, start, grab } => {
+                let quat = DQuat::from_rotation_arc(grab, cursor.0);
+                if let Some(node) = self.node_mut(sel) {
+                    node.anchor = GeoPoint((quat * start.anchor.0).normalize());
+                    node.in_handle  = quat * start.in_handle;
+                    node.out_handle = quat * start.out_handle;
+                }
+            }
+            DragEditKind::HandleOut(sel) => {
+                if let Some(node) = self.node_mut(sel) {
+                    node.set_out_handle(GeoPoint::log_map(node.anchor.0, cursor.0));
+                }
+            }
+            DragEditKind::HandleIn(sel) => {
+                if let Some(node) = self.node_mut(sel) {
+                    node.set_in_handle(GeoPoint::log_map(node.anchor.0, cursor.0));
+                }
+            }
+        }
+        self.refresh();
+    }
+
+    fn delete_selected(&mut self) {
+        if let Some(sel) = self.selection && let Some(path) = self.document.paths.get_mut(sel.path_index) {
+            if sel.node_index < path.nodes.len() {
+                self.selection = None;
+                path.nodes.remove(sel.node_index);
+            } else {
+                debug_assert!(false, "Selection node_index {} out of bounds", sel.node_index);
+            }
+        }
+        self.edit = None;
+        self.refresh();
+    }
+
+    fn set_tool(&mut self, tool: Tool) {
+        self.drag = None; self.edit = None;
+        
+        self.tool = tool;
+        if tool != Tool::Select { self.selection = None; }
+        
+        self.window.set_title(match tool {
+            Tool::Pen => "Sitelen - Pen",
+            Tool::Select => "Sitelen - Select",
+        });
+        self.refresh();
+    }
+
+    pub fn key_pressed(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::KeyP => self.set_tool(Tool::Pen),
+            KeyCode::KeyV => self.set_tool(Tool::Select),
+            KeyCode::Enter  | KeyCode::NumpadEnter => self.finish_path(),
+            KeyCode::Delete | KeyCode::Backspace   => self.delete_selected(),
+            _ => {}
         }
     }
 
+    pub fn set_alt(&mut self, down: bool) {
+        self.alt_down = down;
+    }
+
     pub fn left_press(&mut self) {
-        if let Some(p) = self.pick_globe() {
-            self.document.add_point(p);
-            self.drag = Some(DragState { start: self.cursor_pos, active: false });
-            self.refresh();
+        match self.tool {
+            Tool::Select => self.select_press(),
+            Tool::Pen => if let Some(p) = self.pick_globe() {
+                self.document.add_point(p);
+                self.drag = Some(DragState { start: self.cursor_pos, active: false });
+                self.refresh();
+            }
         }
     }
 
@@ -730,7 +869,7 @@ impl Graphics {
         for (path_index, path) in self.document.paths.iter().enumerate() {
             for (node_index, node) in path.nodes.iter().enumerate() {
                 instances.push(MarkerInstance {
-                    position: node.anchor.as_world(geo::GLOBE_RADIUS).to_array(),
+                    position: node.anchor.as_world(GLOBE_RADIUS).to_array(),
                     // TODO: Change colour based on fill colour
                     color: if highlighted == Some(Selection { path_index, node_index }) { 
                         [1.0, 0.55, 0.1]

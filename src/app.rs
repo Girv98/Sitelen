@@ -73,6 +73,18 @@ impl App {
             gfx.cursor_left();
         }
     }
+
+    fn set_alt(&mut self, down: bool) {
+        if let State::Ready(gfx) = &mut self.state {
+            gfx.set_alt(down);
+        }
+    }
+
+    fn key_pressed(&mut self, code: KeyCode) {
+        if let State::Ready(gfx) = &mut self.state {
+            gfx.key_pressed(code);
+        }
+    }
 }
 
 
@@ -107,30 +119,21 @@ impl ApplicationHandler<Graphics> for App {
             WindowEvent::KeyboardInput { 
                 event: KeyEvent {
                     state: ElementState::Pressed,
-                    physical_key: PhysicalKey::Code(KeyCode::Escape),
+                    physical_key: PhysicalKey::Code(code),
+                    repeat: false,
                     ..
                 },
                 .. 
-            } => {
-                event_loop.exit()
-            }
-            WindowEvent::KeyboardInput {
-                event: KeyEvent {
-                    state: ElementState::Pressed,
-                    physical_key: PhysicalKey::Code(KeyCode::Enter),
-                    ..
-                },
-                ..
-            } => {
-                if let State::Ready(gfx) = &mut self.state {
-                    gfx.finish_path();
-                }
+            } => match code {
+                KeyCode::Escape => event_loop.exit(),
+                code => self.key_pressed(code),
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
                 ElementState::Pressed => self.left_press(),
                 ElementState::Released => self.left_release(),
             },
             WindowEvent::CursorLeft { .. } => self.cursor_left(),
+            WindowEvent::ModifiersChanged(m) => self.set_alt(m.state().alt_key()),
             _ => {}
         }
 
