@@ -32,6 +32,39 @@ struct DragState {
     active: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Select,
+    Pen,
+    // Pencil
+    // Shape Tool - couldn't beat GIMP to it
+    // ...
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Selection {
+    path_index: usize,
+    node_index: usize
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HitKind {
+    Anchor(Selection),
+    InHandle(Selection),
+    OutHandle(Selection)
+}
+
+#[derive(Debug, Clone, Copy)]
+enum DragEditKind {
+    Anchor { 
+        sel: Selection, // the path that is being edited
+        start: Node,    // node at beginning of drag
+        grab: DVec3     // initial grab point
+    },
+    HandleIn(Selection),
+    HandleOut(Selection),
+}
+
 
 fn create_camera(size: PhysicalSize<u32>) -> (OrbitCamera, CameraController, CameraUniform) {
     let mut camera = OrbitCamera::new(
@@ -356,9 +389,15 @@ pub async fn create_graphics(window: Arc<Window>, proxy: EventLoopProxy<Graphics
         lines,
         preview,
         cursor_inside: false,
+
         drag: None,
         handle_lines,
         handle_markers,
+
+        tool: Tool::Select,
+        selection: None,
+        edit: None,
+        alt_down: false,
     };
 
     let _ = proxy.send_event(gfx);
@@ -436,7 +475,7 @@ pub struct Graphics {
     light_uniform: LightUniform,
     light_buffer: wgpu::Buffer,
     light_bind_group: wgpu::BindGroup,
-    // Doc Stuff TODO: refactor out of graphics
+    // Doc Stuff
     document: Document,
     markers: MarkerRenderer,
     lines: LineRenderer,
@@ -446,6 +485,11 @@ pub struct Graphics {
     drag: Option<DragState>,
     handle_lines: LineRenderer,
     handle_markers: MarkerRenderer,
+
+    tool: Tool,
+    selection: Option<Selection>,
+    edit: Option<EditDrag>,
+    alt_down: bool,
 }
 
 impl Graphics {
