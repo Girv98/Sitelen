@@ -28,7 +28,8 @@ use crate::{
 // #[cfg(not(feature = "msaa"))]
 const MSAA_SAMPLE_COUNT: u32 = 1;
 
-/// Maximum angle between arc samples (0.25 degrees).
+/// Maximum angle between arc samples (0.25 degrees). 
+// TODO: decrease this, sampling needs optimising to allow smaller steps
 const ARC_STEP: f64 = 0.25 * std::f64::consts::PI / 180.0;
 
 // TODO: User colour pick
@@ -904,7 +905,8 @@ impl Graphics {
     fn rebuild_lines(&mut self) {
         let mut instances = Vec::new();
         for path in &self.document.paths {
-            Self::push_polyline(&mut instances, &path.sample(ARC_STEP), LINE_COLOUR);
+            let [r, g, b, _] = path.style.stroke;
+            Self::push_polyline(&mut instances, &path.sample(ARC_STEP), geo::srgb_to_linear([r, g, b]));
         }
         self.lines.set_instances(&self.device, &self.queue, &instances);
     }

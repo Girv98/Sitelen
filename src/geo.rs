@@ -141,7 +141,7 @@ pub fn ray_sphere(ray: &Ray, radius: f32) -> Option<DVec3> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeKind {
-    Corner,
+    Corner, // TODO: Corners should have handles actually
     Smooth,
     Symmetric,
 }
@@ -193,14 +193,35 @@ impl Node {
     }
 }
 
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct PathId(pub u64);
+
+/// NOTE: sRGB format colours, need converting to linear before rendering
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Style {
+    pub fill: Option<[f32; 4]>,
+    pub stroke: [f32; 4],
+    // Stroke width?
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self { fill: None, stroke: [0.48, 0.91, 1.0, 1.0] }
+    }
+}
+
+pub fn srgb_to_linear(colour: [f32; 3]) -> [f32; 3] {
+    colour.map(|val| if val <= 0.04045 { val / 12.92 } else { ((val + 0.055) / 1.055).powf(2.4) })
+}
+
 #[derive(Debug, Default)]
 pub struct Path {
-    // id: String?
+    pub id: PathId,
+    pub name: String,
     pub nodes: Vec<Node>,
     pub closed: bool,
-    // Fill colour?
-    // Stroke colour?
-    // Stroke width?
+    pub style: Style,
 }
 
 impl Path {
@@ -256,24 +277,39 @@ impl Path {
 pub struct Document {
     // Probably want to be in layers
     pub paths: Vec<Path>,
+    next_id: u64,
 }
 
 impl Document {
+    fn new_path(&mut self) -> Path {
+        let id = PathId(self.next_id);
+        self.next_id += 1;
+        Path {
+            id,
+            name: format!("Path {}", id.0 + 1),
+            nodes: Vec::new(),
+            closed: false,
+            style: Style::default(),
+        }
+    }
+    
     pub fn add_point(&mut self, point: GeoPoint) {
         if self.paths.is_empty() {
-            self.paths.push(Path::default());
+            let path = self.new_path();
+            self.paths.push(path);
         }
         self.paths.last_mut().unwrap().nodes.push(Node::corner(point));
     }
 
     pub fn finish_path(&mut self) {
         if self.paths.last().is_some_and(|p| !p.nodes.is_empty()) {
-            self.paths.push(Path::default());
+            let path = self.new_path();
+            self.paths.push(path);
         }
     }
 
     pub fn last_anchor(&self) -> Option<GeoPoint> {
-        self.paths.last().and_then(|point| point.nodes.last()).map(|node| node.anchor)
+        self.last_node().map(|node| node.anchor)
     }
 
     pub fn last_node(&self) -> Option<&Node> {
@@ -282,6 +318,14 @@ impl Document {
 
     pub fn last_node_mut(&mut self) -> Option<&mut Node> {
         self.paths.last_mut().and_then(|p| p.nodes.last_mut())
+    }
+
+    pub fn path(&self, id: PathId) -> Option<&Path> {
+        self.paths.iter().find(|p| p.id == id)
+    }
+
+    pub fn path_mut(&mut self, id: PathId) -> Option<&mut Path> {
+        self.paths.iter_mut().find(|p| p.id == id)
     }
 }
 
